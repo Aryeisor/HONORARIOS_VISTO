@@ -1,0 +1,4 @@
+APP_TITLE = "HONORARIOS APP - Módulo 2 | Honorarios por lo Visto"
+DEFAULT_THEME = "flatly"
+WINDOW_WIDTH = 1366
+WINDOW_HEIGHT = 768
