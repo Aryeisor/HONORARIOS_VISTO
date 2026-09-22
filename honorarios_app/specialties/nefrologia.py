@@ -300,30 +300,48 @@ class NefrologiaVistos(BaseVistos):
             errors="coerce"
         ).dt.normalize()
 
-        rel_keys = set(
-            zip(
-                self.df_relacion_parseada[
-                    "IDENTIFICACION PACIENTE"
-                ].apply(
-                    self._normalize_id_value
-                ),
-                pd.to_datetime(
-                    self.df_relacion_parseada[
-                        "FECHA_RELACION"
-                    ],
-                    errors="coerce"
-                ).dt.normalize()
-            )
+        rel = self.df_relacion_parseada.copy()
+        rel["_id"] = rel["IDENTIFICACION PACIENTE"].apply(
+            self._normalize_id_value
+        )
+        rel["_fecha"] = pd.to_datetime(
+            rel["FECHA_RELACION"],
+            errors="coerce"
+        ).dt.normalize()
+
+        matched = self._merge_relacion_base(rel, base)
+        matched_source_ids = set(matched["_source_row_id"].dropna().tolist())
+        self.df_sheet2["NO_VISTO"] = ~self.df_sheet2["_source_row_id"].isin(
+            matched_source_ids
         )
 
-        self.df_sheet2["NO_VISTO"] = ~base.apply(
-            lambda r:
-            (
-                r["_id"],
-                r["_fecha"]
-            ) in rel_keys,
-            axis=1
+    def _merge_relacion_base(self, rel: pd.DataFrame, base: pd.DataFrame) -> pd.DataFrame:
+        """Cruza por documento/fecha y resuelve colisiones usando el nombre."""
+        rel = rel.copy()
+        base = base.copy()
+
+        nombre_base = self.colmap_main["nombre"]
+        rel["_nombre_rel_match"] = rel["NOMBRE PACIENTE"].apply(
+            self._normalize_col_token
         )
+        base["_nombre_base_match"] = base[nombre_base].apply(
+            self._normalize_col_token
+        )
+
+        rel["_clave_ambigua"] = (
+            rel.groupby(["_id", "_fecha"], dropna=False)["_nombre_rel_match"]
+            .transform("nunique")
+            .gt(1)
+        )
+
+        merged = rel.merge(base, on=["_id", "_fecha"], how="inner")
+        return merged[
+            ~merged["_clave_ambigua"]
+            | (
+                merged["_nombre_rel_match"]
+                == merged["_nombre_base_match"]
+            )
+        ].copy()
 
     def build_pre(self):
         if (
@@ -361,7 +379,7 @@ class NefrologiaVistos(BaseVistos):
         rel["_id"] = rel["IDENTIFICACION PACIENTE"].apply(self._normalize_id_value)
         rel["_fecha"] = pd.to_datetime(rel["FECHA_RELACION"], errors="coerce").dt.normalize()
 
-        merged = rel.merge(base, on=["_id", "_fecha"], how="inner")
+        merged = self._merge_relacion_base(rel, base)
 
         nombre_col = nombre if nombre in merged.columns else f"{nombre}_y"
         factura_col = factura if factura in merged.columns else f"{factura}_y"

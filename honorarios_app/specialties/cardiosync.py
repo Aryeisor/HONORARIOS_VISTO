@@ -30,6 +30,8 @@ class CardiosyncVistos(BaseVistos):
         "378502": 50000.0,
         "378503": 50000.0,
         "378504": 50000.0,
+        "378505": 40000.0,   
+        "379500": 50000.0, 
     }
 
     def __init__(self, input_path, output_path, progress_cb=None):
@@ -548,51 +550,16 @@ class CardiosyncVistos(BaseVistos):
         if df is None or df.empty:
             return pd.DataFrame()
 
-        df = df.copy()
-
         fecha_serv_col = self.colmap_main["fecha_servicio"]
-        id_col = self.colmap_main["identificacion"]
-        nombre_col = self.colmap_main["nombre"]
-        contrato_col = self.colmap_main.get("contrato")
-        proc_code_col = self.colmap_main["codigo_procedimiento"]
-        proc_col = self.colmap_main["procedimiento"]
         saldo_col = self.colmap_main["saldo"]
 
-        out = pd.DataFrame()
-
-        out["FECHA"] = df[fecha_serv_col].map(self._format_date)
-        out["CC"] = df[id_col].map(self._normalize_id)
-        out["NOMBRE"] = df[nombre_col].map(self._normalize_name)
-
-        if contrato_col and contrato_col in df.columns:
-            out["EPS"] = df[contrato_col].map(self._safe_str).str.upper().str.strip()
-        else:
-            out["EPS"] = ""
-
-        out["CODIGO PROCEDIMIENTO"] = df[proc_code_col]
-        out["PROCEDIMIENTO"] = df[proc_col]
-        out["COLUMNA AUXILIAR"] = df["COLUMNA AUXILIAR"]
+        out = df.copy()
         out["PREAUTORIZACION"] = "PREAUTORIZACION"
         out["RELACION MEDICO"] = df["RELACION MEDICO"]
         out["VALOR"] = pd.to_numeric(df[saldo_col], errors="coerce").fillna(0)
 
         if tipo == "consulta":
             out["CONSULTAS"] = "CONSULTAS"
-            out = out[
-                [
-                    "FECHA",
-                    "CC",
-                    "NOMBRE",
-                    "EPS",
-                    "CODIGO PROCEDIMIENTO",
-                    "PROCEDIMIENTO",
-                    "COLUMNA AUXILIAR",
-                    "PREAUTORIZACION",
-                    "RELACION MEDICO",
-                    "CONSULTAS",
-                    "VALOR",
-                ]
-            ]
 
         elif tipo == "dispositivo":
             if "CASA DISPOSITIVO" in df.columns:
@@ -600,23 +567,48 @@ class CardiosyncVistos(BaseVistos):
             else:
                 out["DISPOSITIVO"] = ""
 
-            out = out[
-                [
-                    "FECHA",
-                    "CC",
-                    "NOMBRE",
-                    "EPS",
-                    "CODIGO PROCEDIMIENTO",
-                    "PROCEDIMIENTO",
-                    "COLUMNA AUXILIAR",
+        cols_ocultar = {
+            "CC",
+            "FECHA_FMT",
+            "CODIGO_CUPS",
+            "NOMBRE_NORMALIZADO",
+            "EPS_SHEET2",
+        }
+        base_cols = [
+            c
+            for c in out.columns
+            if (
+                c not in cols_ocultar
+                and c not in {
                     "PREAUTORIZACION",
                     "RELACION MEDICO",
+                    "COLUMNA AUXILIAR",
+                    "CONSULTAS",
                     "DISPOSITIVO",
                     "VALOR",
-                ]
-            ]
+                }
+                and not str(c).startswith("_")
+            )
+        ]
 
-        return out
+        if tipo == "consulta":
+            process_cols = ["COLUMNA AUXILIAR", "PREAUTORIZACION", "RELACION MEDICO", "CONSULTAS", "VALOR"]
+        elif tipo == "dispositivo":
+            process_cols = ["COLUMNA AUXILIAR", "PREAUTORIZACION", "RELACION MEDICO", "DISPOSITIVO", "VALOR"]
+        else:
+            process_cols = ["COLUMNA AUXILIAR", "PREAUTORIZACION", "RELACION MEDICO", "VALOR"]
+
+        process_cols = [c for c in process_cols if c in out.columns]
+
+        if fecha_serv_col in base_cols:
+            insert_at = base_cols.index(fecha_serv_col) + 1
+        elif saldo_col in base_cols:
+            insert_at = base_cols.index(saldo_col)
+        else:
+            insert_at = len(base_cols)
+
+        cols = base_cols[:insert_at] + process_cols + base_cols[insert_at:]
+        return out[cols].copy()
 
     def _sheet2_export_view(self):
         if self.df_sheet2 is None or self.df_sheet2.empty:

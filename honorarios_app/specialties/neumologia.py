@@ -52,6 +52,7 @@ class NeumologiaVistos(BaseVistos):
 
         self.build_sheet2()
         self.parse_relacion_medico()
+        self._marcar_no_vistos_sheet2()
         self.build_pre()
         self.build_pendientes()
         self.build_observacion()
@@ -262,6 +263,73 @@ class NeumologiaVistos(BaseVistos):
         self.df_sheet2 = self._get_working_base_excluding(
             [self.df_sin_nombre, self.df_duplicados, self.df_anulados]
         ).copy()
+
+        # Marcar pacientes facturados que no fueron vistos
+        self._marcar_no_vistos_sheet2()
+        
+    def _marcar_no_vistos_sheet2(self):
+        """
+        Marca los registros facturados que no aparecen
+        en la Relación Médica para resaltarlos en amarillo.
+        """
+
+        if self.df_sheet2.empty:
+            return
+
+        # Si todavía no existe la relación médica
+        # simplemente se crea la columna.
+        if not hasattr(self, "df_relacion_parseada"):
+            self.df_sheet2["_NO_VISTO"] = False
+            return
+
+        if self.df_relacion_parseada.empty:
+            self.df_sheet2["_NO_VISTO"] = False
+            return
+
+        id_col = self.colmap_main["identificacion"]
+        fecha_col = self.colmap_main["fecha_servicio"]
+
+        base = self.df_sheet2.copy()
+
+        base["_ID"] = base[id_col].apply(self._normalize_id)
+
+        base["_FECHA"] = (
+            pd.to_datetime(
+                base[fecha_col],
+                errors="coerce"
+            )
+            .dt.normalize()
+        )
+
+        relacion = self.df_relacion_parseada.copy()
+
+        relacion["_ID"] = (
+            relacion["IDENTIFICACION PACIENTE"]
+            .apply(self._normalize_id)
+        )
+
+        relacion["_FECHA"] = (
+            pd.to_datetime(
+                relacion["FECHA_RELACION"],
+                errors="coerce"
+            )
+            .dt.normalize()
+        )
+
+        llaves_relacion = set(
+            zip(
+                relacion["_ID"],
+                relacion["_FECHA"]
+            )
+        )
+
+        self.df_sheet2["_NO_VISTO"] = ~base.apply(
+            lambda r: (
+                r["_ID"],
+                r["_FECHA"]
+            ) in llaves_relacion,
+            axis=1
+        )    
 
     # =========================================================
     # RELACION MEDICO
@@ -655,6 +723,25 @@ class NeumologiaVistos(BaseVistos):
             ]:
                 ws = workbook[sheet_name]
                 self._apply_pro_style(ws)
+                
+            ws_sheet2 = workbook[self.SHEET_DEPURADA]
+
+            amarillo = PatternFill(
+                fill_type="solid",
+                fgColor="FFFF00"
+            )
+
+            if "_NO_VISTO" in self.df_sheet2.columns:
+
+                for idx, marcado in enumerate(
+                    self.df_sheet2["_NO_VISTO"],
+                    start=2
+                ):
+
+                    if bool(marcado):
+
+                        for celda in ws_sheet2[idx]:
+                            celda.fill = amarillo   
 
     # =========================================================
     # RESUMEN RELACION
@@ -719,7 +806,12 @@ class NeumologiaVistos(BaseVistos):
     def _prepare_output_df(self, df):
         if df is None or df.empty:
             return pd.DataFrame()
-        cols = [c for c in df.columns if not str(c).startswith("_")]
+        cols = [
+            c
+            for c in df.columns
+            if c != "_NO_VISTO"
+            and not str(c).startswith("_")
+        ]
         return df[cols].copy()
 
     def _build_pre_export(self):

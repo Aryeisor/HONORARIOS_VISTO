@@ -1193,8 +1193,17 @@ class NeurocirugiaVistos(BaseVistos):
 
         pend_cx = pd.DataFrame()
         if not self.df_rel_cirugia.empty:
+            pacientes_con_pre_cx = set()
+            if cols_pre_cx and "CC" in self.df_rel_cirugia.columns:
+                pacientes_con_pre_cx = set(
+                    self.df_rel_cirugia.loc[
+                        self.df_rel_cirugia["COLUMNA"].astype(str).isin(cols_pre_cx),
+                        "CC",
+                    ].dropna().astype(str)
+                )
+
             pend_cx = self.df_rel_cirugia[
-                ~self.df_rel_cirugia["COLUMNA"].astype(str).isin(cols_pre_cx)
+                ~self.df_rel_cirugia["CC"].astype(str).isin(pacientes_con_pre_cx)
             ].copy()
 
         cols_pre_inter = set()

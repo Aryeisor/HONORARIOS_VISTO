@@ -1,5 +1,6 @@
 import re
 from datetime import datetime
+from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import pandas as pd
@@ -97,6 +98,7 @@ class PediatriaVistos(BaseVistos):
         self.df_out_inter = pd.DataFrame()
 
         self.df_total = pd.DataFrame()
+        self.df_auditoria_match = pd.DataFrame()
 
         self.tarifario_map: Dict[str, Dict[str, object]] = {}
         self.hosvi_percent_map: Dict[Tuple[str, pd.Timestamp, str], float] = {}
@@ -385,17 +387,22 @@ class PediatriaVistos(BaseVistos):
         fecha = self.colmap_main["fecha_servicio"]
         saldo = self.colmap_main["saldo"]
 
+        consult_codes = {self.PROC_PRIMERA, self.PROC_CONTROL, self.PROC_INTERCONS}
         tmp = base.copy()
         tmp["_FAC"] = tmp[fac].apply(self._normalize_invoice)
         tmp["_DOC"] = tmp[doc].apply(self._match_id)
         tmp["_PROC"] = tmp[proc].apply(self._normalize_code)
         tmp["_FECHA"] = pd.to_datetime(tmp[fecha], errors="coerce").dt.normalize()
         tmp["_VALOR"] = pd.to_numeric(tmp[saldo], errors="coerce").fillna(0)
+        tmp = tmp[tmp["_PROC"].isin(consult_codes)].copy()
+
+        if tmp.empty:
+            self.df_duplicados = pd.DataFrame(columns=base.columns)
+            return
 
         exact_keep = tmp.sort_values(["_FAC", "_DOC", "_PROC", "_FECHA", "_VALOR"]).drop_duplicates(["_FAC", "_DOC", "_PROC", "_FECHA"], keep="first")
         dup_exact_ids = set(tmp.index) - set(exact_keep.index)
 
-        consult_codes = {self.PROC_PRIMERA, self.PROC_CONTROL, self.PROC_INTERCONS}
         day_candidates = exact_keep[exact_keep["_PROC"].isin(consult_codes)].copy()
         day_sorted = day_candidates.sort_values(["_DOC", "_FECHA", "_VALOR"]) 
         keep_day_idx = day_sorted.groupby(["_DOC", "_FECHA"], dropna=False).head(1).index
@@ -639,42 +646,33 @@ class PediatriaVistos(BaseVistos):
         if rel.empty:
             return pd.DataFrame(), pd.DataFrame()
 
-        rel_keys = set(rel["COLUMNA"].astype(str))
-        matched = base[
-            base["_REL_KEY"].isin(rel_keys)
-        ].copy()
+        base_ordered = self._add_match_order_base(base)
+        rel_ordered = self._add_match_order_rel(rel)
 
-        matched["COLUMNA AUXILIAR"] = matched["_REL_KEY"]
+        rel_matches = rel_ordered[["_MATCH_KEY", "_MATCH_ORD"]].copy()
+        rel_matches["_MATCHED_RELACION"] = True
 
-        matched["RELACION MEDICO"] = "RELACION MEDICO"
-
-        matched["PREAUTORIZACION"] = "PREAUTORIZACION"
-
-
-        # ==================================================
-        # PACIENTES FACTURADOS
-        # NO VISTOS POR EL MEDICO
-        # ==================================================
-
-        unmatched = base[
-            ~base["_REL_KEY"].isin(rel_keys)
-        ].copy()
-
-        unmatched["COLUMNA AUXILIAR"] = unmatched["_REL_KEY"]
-
-        unmatched["RELACION MEDICO"] = ""
-
-        unmatched["PREAUTORIZACION"] = "PREAUTORIZACION"
-
-
-        # ==================================================
-        # UNIR TODO
-        # ==================================================
-
-        matched = pd.concat(
-            [matched, unmatched],
-            ignore_index=True
+        matched = base_ordered.merge(
+            rel_matches,
+            on=["_MATCH_KEY", "_MATCH_ORD"],
+            how="left",
         )
+        matched["COLUMNA AUXILIAR"] = matched["_REL_KEY"]
+        matched["RELACION MEDICO"] = matched["_MATCHED_RELACION"].apply(
+            lambda x: "RELACION MEDICO" if bool(x) else ""
+        )
+        matched["PREAUTORIZACION"] = "PREAUTORIZACION"
+        matched.drop(columns=["_MATCHED_RELACION"], inplace=True, errors="ignore")
+
+        rel_out = rel_ordered.merge(
+            matched[["_MATCH_KEY", "_MATCH_ORD", "SALDO NUM"]].rename(
+                columns={"SALDO NUM": "SALDO_PRE"}
+            ),
+            on=["_MATCH_KEY", "_MATCH_ORD"],
+            how="left",
+        )
+        rel_out = rel_out.sort_values("_REL_ORIGINAL_ORDER").reset_index(drop=True)
+        matched = matched.sort_values("_source_row_id").reset_index(drop=True)
 
         cols = matched.columns.tolist()
         move_cols = ["COLUMNA AUXILIAR", "RELACION MEDICO", "PREAUTORIZACION"]
@@ -685,14 +683,6 @@ class PediatriaVistos(BaseVistos):
             matched = matched[cols]
 
         self.df_pre = matched.copy()
-
-        rel_out = rel.merge(
-            matched[["COLUMNA AUXILIAR", "SALDO NUM"]].rename(
-                columns={"COLUMNA AUXILIAR": "COLUMNA", "SALDO NUM": "SALDO_PRE"}
-            ),
-            on="COLUMNA",
-            how="left",
-        )
 
         rel_out["PREAUTORIZACION"] = rel_out["SALDO_PRE"].apply(
             lambda x: "PREAUTORIZACION" if pd.notna(x) else ""
@@ -735,6 +725,38 @@ class PediatriaVistos(BaseVistos):
         ]
         return matched, rel_out
 
+    def _add_match_order_base(self, df: pd.DataFrame) -> pd.DataFrame:
+        out = df.copy()
+        out["_MATCH_KEY"] = (
+            out["IDENTIFICACION PACIENTE"].astype(str).str.strip()
+            + "_"
+            + out["CODIGO PROCEDIMIENTO"].astype(str).str.strip()
+        )
+        out["_MATCH_FECHA"] = pd.to_datetime(out.get("FECHA DEL SERVICIO"), errors="coerce")
+        out["_MATCH_VALOR"] = pd.to_numeric(out.get("SALDO NUM"), errors="coerce").fillna(0)
+        out = out.sort_values(
+            ["_MATCH_KEY", "_MATCH_VALOR", "_MATCH_FECHA", "_source_row_id"],
+            ascending=[True, False, True, True],
+        ).copy()
+        out["_MATCH_ORD"] = out.groupby("_MATCH_KEY", dropna=False).cumcount()
+        return out
+
+    def _add_match_order_rel(self, df: pd.DataFrame) -> pd.DataFrame:
+        out = df.copy().reset_index(drop=False).rename(columns={"index": "_REL_ORIGINAL_ORDER"})
+        out["_MATCH_KEY"] = (
+            out["IDENTIFICACION"].astype(str).str.strip()
+            + "_"
+            + out["CUPS"].astype(str).str.strip()
+        )
+        out["_MATCH_FECHA"] = pd.to_datetime(out.get("FECHA"), errors="coerce")
+        out["_MATCH_VALOR"] = pd.to_numeric(out.get("VALOR"), errors="coerce").fillna(0)
+        out = out.sort_values(
+            ["_MATCH_KEY", "_MATCH_VALOR", "_MATCH_FECHA", "_REL_ORIGINAL_ORDER"],
+            ascending=[True, False, True, True],
+        ).copy()
+        out["_MATCH_ORD"] = out.groupby("_MATCH_KEY", dropna=False).cumcount()
+        return out
+
     def _build_pre_consultas(self):
         base = self._main_base_for_prestacion([self.PROC_PRIMERA, self.PROC_CONTROL], use_code_date=True)
         rel = self.df_rel_consulta.copy()
@@ -755,6 +777,13 @@ class PediatriaVistos(BaseVistos):
         matched["RELACION MEDICO"] = "RELACION MEDICO"
 
         matched["PREAUTORIZACION"] = "PREAUTORIZACION"
+        control_keys = set(
+            rel.loc[rel["CONTROL"].apply(self._is_marked_x), "COLUMNA"].astype(str)
+        )
+        matched.loc[
+            matched["COLUMNA AUXILIAR"].astype(str).isin(control_keys),
+            "PREAUTORIZACION"
+        ] = ""
 
 
         # ==================================================
@@ -803,6 +832,8 @@ class PediatriaVistos(BaseVistos):
             lambda x: "PREAUTORIZACION" if pd.notna(x) else ""
         )
         rel_out["OBSERVACION"] = ""
+        control_mask = rel_out["CONTROL"].apply(self._is_marked_x)
+        rel_out.loc[control_mask, "PREAUTORIZACION"] = ""
         rel_out["VALOR"] = pd.to_numeric(rel_out["VALOR"], errors="coerce").fillna(0)
 
         rel_out.loc[rel_out["PREAUTORIZACION"].astype(str).ne("PREAUTORIZACION"), "VALOR"] = 0
@@ -959,7 +990,7 @@ class PediatriaVistos(BaseVistos):
         rows = []
         for (doc, fecha), grp in elegibles.groupby(["HC", "FECHA_DT"], dropna=False):
             grp = grp.copy()
-            if pd.isna(fecha) or len(grp) < 2:
+            if pd.isna(fecha):
                 continue
 
             grp = grp.sort_values(["VALOR_BASE", "CUPS"], ascending=[False, True]).reset_index(drop=True)
@@ -980,7 +1011,9 @@ class PediatriaVistos(BaseVistos):
                     "OBSERVACION": self._comprobante_observation(grp, i, pct),
                 })
 
-        return pd.DataFrame(rows, columns=columns)
+        out = pd.DataFrame(rows, columns=columns)
+        self._build_auditoria_match(out)
+        return out
 
 
 
@@ -1009,14 +1042,16 @@ class PediatriaVistos(BaseVistos):
             comp["DOCUMENTO PACIENTE"].astype(str).str.strip()
             + comp["CODIGO PROCEDIMIENTO"].astype(str).str.strip()
         )
+        comp["_CORD"] = comp.groupby("_CKEY", dropna=False).cumcount()
 
         proc["_CKEY"] = (
             proc["HC"].astype(str).str.strip()
             + proc["CUPS"].astype(str).str.strip()
         )
+        proc["_CORD"] = proc.groupby("_CKEY", dropna=False).cumcount()
 
-        comp = comp[["_CKEY", "CALCULO"]].drop_duplicates("_CKEY")
-        proc = proc.merge(comp, on="_CKEY", how="left")
+        comp = comp[["_CKEY", "_CORD", "CALCULO"]]
+        proc = proc.merge(comp, on=["_CKEY", "_CORD"], how="left")
 
         if "VALOR CLINICA" not in proc.columns:
             proc["VALOR CLINICA"] = proc["VALOR"]
@@ -1025,8 +1060,110 @@ class PediatriaVistos(BaseVistos):
             pd.to_numeric(proc["VALOR CLINICA"], errors="coerce")
         )
 
-        proc.drop(columns=["_CKEY", "CALCULO"], inplace=True, errors="ignore")
+        proc.drop(columns=["_CKEY", "_CORD", "CALCULO"], inplace=True, errors="ignore")
         self.df_out_proc = proc
+
+    def _build_auditoria_match(self, comprobante: pd.DataFrame):
+        rel = self.df_rel_cirugia.copy() if self.df_rel_cirugia is not None else pd.DataFrame()
+        base = self.df_sheet2.copy() if self.df_sheet2 is not None else pd.DataFrame()
+        hosvi = self.df_hosvi.copy() if self.df_hosvi is not None else pd.DataFrame()
+        comp = comprobante.copy() if comprobante is not None else pd.DataFrame()
+
+        columns = [
+            "Documento",
+            "Paciente",
+            "CUPS",
+            "Procedimiento",
+            "Cantidad relación",
+            "Cantidad Sheet0",
+            "Cantidad Hosvi",
+            "Cantidad final comprobante",
+            "Estado",
+        ]
+        if rel.empty:
+            self.df_auditoria_match = pd.DataFrame(columns=columns)
+            return
+
+        rel["_AUD_KEY"] = rel["IDENTIFICACION"].astype(str).str.strip() + "_" + rel["CUPS"].astype(str).str.strip()
+        rel_counts = rel.groupby("_AUD_KEY", dropna=False).size().rename("Cantidad relación")
+
+        sample = (
+            rel.sort_values(["IDENTIFICACION", "CUPS", "FECHA"])
+            .drop_duplicates("_AUD_KEY", keep="first")
+            .set_index("_AUD_KEY")
+        )
+
+        if not base.empty:
+            proc_col = self.colmap_main["codigo_procedimiento"]
+            doc_col = self.colmap_main["identificacion"]
+            base["_AUD_KEY"] = base[doc_col].apply(self._match_id) + "_" + base[proc_col].apply(self._normalize_code)
+            base_counts = base.groupby("_AUD_KEY", dropna=False).size().rename("Cantidad Sheet0")
+        else:
+            base_counts = pd.Series(dtype=int, name="Cantidad Sheet0")
+
+        if not hosvi.empty and {"_DOC", "_PROC"}.issubset(set(hosvi.columns)):
+            hosvi["_AUD_KEY"] = hosvi["_DOC"].astype(str).str.strip() + "_" + hosvi["_PROC"].astype(str).str.strip()
+            hosvi_counts = hosvi.groupby("_AUD_KEY", dropna=False).size().rename("Cantidad Hosvi")
+        else:
+            hosvi_counts = pd.Series(dtype=int, name="Cantidad Hosvi")
+
+        if not comp.empty:
+            comp["_AUD_KEY"] = (
+                comp["DOCUMENTO PACIENTE"].astype(str).str.strip()
+                + "_"
+                + comp["CODIGO PROCEDIMIENTO"].astype(str).str.strip()
+            )
+            comp_counts = comp.groupby("_AUD_KEY", dropna=False).size().rename("Cantidad final comprobante")
+        else:
+            comp_counts = pd.Series(dtype=int, name="Cantidad final comprobante")
+
+        audit = pd.concat([rel_counts, base_counts, hosvi_counts, comp_counts], axis=1).fillna(0)
+        audit = audit.astype({
+            "Cantidad relación": int,
+            "Cantidad Sheet0": int,
+            "Cantidad Hosvi": int,
+            "Cantidad final comprobante": int,
+        })
+        audit = audit.join(sample[["IDENTIFICACION", "PACIENTE", "CUPS", "PROCEDIMIENTO"]], how="left")
+
+        def estado(row):
+            if row["Cantidad Sheet0"] == 0:
+                return "NO_ENCONTRADO_EN_SHEET0"
+            if row["Cantidad Hosvi"] == 0:
+                return "NO_ENCONTRADO_EN_HOSVI"
+            if row["Cantidad final comprobante"] < row["Cantidad relación"]:
+                return "FALTANTE_EN_COMPROBANTE"
+            if max(row["Cantidad relación"], row["Cantidad Sheet0"], row["Cantidad Hosvi"]) > 1:
+                return "DUPLICADO_CORREGIDO"
+            return "OK"
+
+        audit["Estado"] = audit.apply(estado, axis=1)
+        faltantes = audit[audit["Estado"].astype(str).eq("FALTANTE_EN_COMPROBANTE")]
+        if not faltantes.empty:
+            self._log("Procedimientos encontrados en relación médica pero ausentes en comprobante:")
+            for _, r in faltantes.iterrows():
+                self._log(
+                    f"{self._safe_str(r.get('IDENTIFICACION'))} | "
+                    f"{self._safe_str(r.get('PACIENTE'))} | "
+                    f"{self._safe_str(r.get('CUPS'))} | "
+                    f"{self._safe_str(r.get('PROCEDIMIENTO'))}"
+                )
+
+        audit = audit.reset_index(drop=True)
+        audit = audit.rename(columns={
+            "IDENTIFICACION": "Documento",
+            "PACIENTE": "Paciente",
+            "PROCEDIMIENTO": "Procedimiento",
+        })
+        self.df_auditoria_match = audit[columns].copy()
+
+    def _export_auditoria_match(self):
+        if self.df_auditoria_match is None or self.df_auditoria_match.empty:
+            return
+        output_dir = Path(self.output_path).parent
+        audit_path = output_dir / "auditoria_match.xlsx"
+        with pd.ExcelWriter(audit_path, engine="openpyxl") as writer:
+            self.df_auditoria_match.to_excel(writer, sheet_name="AUDITORIA MATCH", index=False)
 
     def _resolve_group_percentages(self, grp: pd.DataFrame) -> List[float]:
         if len(grp) <= 1:
@@ -1103,6 +1240,8 @@ class PediatriaVistos(BaseVistos):
             for _, r in rel_df.iterrows():
                 key = r["COLUMNA"]
                 if key in matched_keys or key in blocked_keys:
+                    continue
+                if not is_proc and not is_inter and not self._is_pending_consulta_row(r):
                     continue
                 if is_proc:
                     rows.append({"TIPO": "DATA", "A": r["FECHA_STR"], "B": r["PACIENTE"], "C": r["IDENTIFICACION"], "D": r["PROCEDIMIENTO"], "E": r["CUPS"], "F": "NO SE ENCUENTRA EN PREAUTORIZACION."})
@@ -1264,11 +1403,20 @@ class PediatriaVistos(BaseVistos):
                 if name in wb.sheetnames:
                     self._apply_standard_style(wb[name])
 
+            for name in [self.OUT_PRE_PROC, self.OUT_PRE_CONS, self.OUT_PRE_INTER]:
+                if name in wb.sheetnames:
+                    self._hide_technical_pre_columns(wb[name])
+
+            if self.OUT_PRE_CONS in wb.sheetnames:
+                self._highlight_pre_consulta_control(wb[self.OUT_PRE_CONS])
+
             if self.OUT_PEND in wb.sheetnames:
                 self._apply_pendientes_style(wb[self.OUT_PEND])
             self._append_summary_boxes(wb[self.OUT_PROC], "proc")
             self._append_summary_boxes(wb[self.OUT_CONS], "cons")
             self._append_summary_boxes(wb[self.OUT_INTER], "inter")
+
+        self._export_auditoria_match()
 
     def _write_pendientes(self, writer):
         if self.df_pendientes is None or self.df_pendientes.empty:
@@ -1465,6 +1613,12 @@ class PediatriaVistos(BaseVistos):
 
         return count
 
+    def _is_marked_x(self, value) -> bool:
+        return self._safe_str(value).strip().upper() == "X"
+
+    def _is_pending_consulta_row(self, row) -> bool:
+        return self._is_marked_x(row.get("PRIMERA")) and not self._is_marked_x(row.get("CONTROL"))
+
     def _append_summary_boxes(self, ws, kind: str):
         summary = self._summary_values(kind)
         start_row = ws.max_row + 3
@@ -1493,6 +1647,54 @@ class PediatriaVistos(BaseVistos):
 
         ws.column_dimensions[get_column_letter(start_col)].width = max(ws.column_dimensions[get_column_letter(start_col)].width or 0, 32)
         ws.column_dimensions[get_column_letter(start_col + 1)].width = max(ws.column_dimensions[get_column_letter(start_col + 1)].width or 0, 18)
+
+    def _hide_technical_pre_columns(self, ws):
+        technical_cols = {
+            "_source_row_id",
+            "FECHA SERVICIO STR",
+            "SALDO NUM",
+            "_REL_KEY",
+            "_MATCH_KEY",
+            "_MATCH_FECHA",
+            "_MATCH_VALOR",
+            "_MATCH_ORD",
+        }
+        if ws.max_row < 1:
+            return
+
+        for cell in ws[1]:
+            if self._safe_str(cell.value) in technical_cols:
+                ws.column_dimensions[get_column_letter(cell.column)].hidden = True
+
+    def _highlight_pre_consulta_control(self, ws):
+        if self.df_rel_consulta is None or self.df_rel_consulta.empty or ws.max_row < 2:
+            return
+
+        control_keys = set(
+            self.df_rel_consulta.loc[
+                self.df_rel_consulta["CONTROL"].apply(self._is_marked_x),
+                "COLUMNA"
+            ].astype(str)
+        )
+        if not control_keys:
+            return
+
+        aux_col = None
+        for cell in ws[1]:
+            if self._safe_str(cell.value) == "COLUMNA AUXILIAR":
+                aux_col = cell.column
+                break
+
+        if aux_col is None:
+            return
+
+        yellow_fill = PatternFill("solid", fgColor="FFF2CC")
+        for row_idx in range(2, ws.max_row + 1):
+            key = self._safe_str(ws.cell(row_idx, aux_col).value)
+            if key not in control_keys:
+                continue
+            for cell in ws[row_idx]:
+                cell.fill = yellow_fill
 
     def _apply_standard_style(self, ws):
         red_fill = PatternFill("solid", fgColor="FFC7CE")

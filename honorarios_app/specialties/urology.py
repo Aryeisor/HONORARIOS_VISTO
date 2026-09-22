@@ -10,11 +10,8 @@ from openpyxl.utils import get_column_letter
 
 from honorarios_app.specialties.base_vistos import BaseVistos
 
-
 class UrologyVistos(BaseVistos):
-    """
-    Automatización para Urology.
-    """
+    """Automatización para Urology."""
 
     SHEET_MAIN = "sheet(2)"
     SHEET_DUPLICADOS = "DUPLICADOS"
@@ -34,8 +31,6 @@ class UrologyVistos(BaseVistos):
     SHEET_PENDIENTES = "PENDIENTES X FACT"
     SHEET_TOTAL = "TOTAL"
 
-    EQUIPO_AUTORIZADO = "URETEROSCOPIO SEMIRIGIDO"
-
     PROC_INTERCONSULTA = ["890494"]
     PROC_SEGUIMIENTO = ["890602"]
     PROC_CONSULTA = ["890294", "890394"]
@@ -44,8 +39,20 @@ class UrologyVistos(BaseVistos):
     MAX_SCAN_HEADER_ROWS = 20
     MAX_EMPTY_ROWS_BREAK = 40
 
-    def __init__(self, input_path, output_path, progress_cb=None):
+    _pagar_equipos_configurado = True
+
+    @classmethod
+    def configurar_pago_equipos(cls, pagar_equipos: bool) -> None:
+        cls._pagar_equipos_configurado = bool(pagar_equipos)
+
+    def __init__(self, input_path, output_path, progress_cb=None, pagar_equipos: Optional[bool] = None):
         super().__init__(input_path, output_path, progress_cb)
+
+        self.pagar_equipos = (
+            self._pagar_equipos_configurado
+            if pagar_equipos is None
+            else bool(pagar_equipos)
+        )
 
         self.sheet_main_name: Optional[str] = None
         self.sheet_tarifario_name: Optional[str] = None
@@ -271,17 +278,108 @@ class UrologyVistos(BaseVistos):
                 coosalud_map[coosalud_code] = coosalud_value
 
 
-        # ==================================================
-        # EQUIPOS
-        # ==================================================
-
-        equipo_map = {
-            self.EQUIPO_AUTORIZADO: 500000
-        }
+        equipo_map = self._parse_equipos_tarifario(raw)
 
         self.tarifario_proc_map = proc_map
         self.tarifario_coosalud_map = coosalud_map
         self.tarifario_equipo_map = equipo_map
+
+    def _parse_equipos_tarifario(self, raw: pd.DataFrame) -> Dict[str, float]:
+        """Lee dinámicamente la tabla EQUIPOS del tarifario."""
+        equipo_map: Dict[str, float] = {}
+        if raw is None or raw.empty:
+            return equipo_map
+
+        markers = []
+        for row_idx in range(len(raw)):
+            for col_idx, value in enumerate(raw.iloc[row_idx].tolist()):
+                if self._normalize_name(value) == "EQUIPOS":
+                    markers.append((row_idx, col_idx))
+
+        for marker_row, marker_col in markers:
+            name_col = marker_col
+            value_col = None
+            header_end = marker_row
+
+            for row_idx in range(marker_row, min(marker_row + 4, len(raw))):
+                for col_idx in range(marker_col, min(marker_col + 6, raw.shape[1])):
+                    header = self._normalize_name(raw.iat[row_idx, col_idx])
+                    if header in {"EQUIPO", "NOMBRE EQUIPO", "DESCRIPCION EQUIPO"}:
+                        name_col = col_idx
+                        header_end = max(header_end, row_idx)
+                    if header in {"VALOR", "TARIFA", "VALOR EQUIPO"}:
+                        value_col = col_idx
+                        header_end = max(header_end, row_idx)
+
+            if value_col is None:
+                candidates = []
+                for col_idx in range(marker_col + 1, min(marker_col + 6, raw.shape[1])):
+                    count = sum(
+                        self._to_number(raw.iat[row_idx, col_idx]) > 0
+                        for row_idx in range(marker_row + 1, min(marker_row + 25, len(raw)))
+                    )
+                    if count:
+                        candidates.append((count, -col_idx, col_idx))
+                if candidates:
+                    value_col = max(candidates)[2]
+
+            if value_col is None:
+                continue
+
+            empty_streak = 0
+            found_data = False
+            for row_idx in range(header_end + 1, len(raw)):
+                raw_name = raw.iat[row_idx, name_col]
+                name = self._normalize_equipo_nombre(raw_name)
+                value = self._to_number(raw.iat[row_idx, value_col])
+
+                if not name or value <= 0:
+                    for candidate_col in range(marker_col, min(marker_col + 4, raw.shape[1])):
+                        candidate_name = self._normalize_equipo_nombre(
+                            raw.iat[row_idx, candidate_col]
+                        )
+                        if not candidate_name or candidate_name in {
+                            "EQUIPO", "EQUIPOS", "NOMBRE EQUIPO", "DESCRIPCION"
+                        }:
+                            continue
+
+                        for candidate_value_col in range(
+                            candidate_col + 1,
+                            min(marker_col + 6, raw.shape[1]),
+                        ):
+                            candidate_value = self._to_number(
+                                raw.iat[row_idx, candidate_value_col]
+                            )
+                            if candidate_value > 0:
+                                name = candidate_name
+                                value = candidate_value
+                                break
+                        if name and value > 0:
+                            break
+
+                if not name and value <= 0:
+                    empty_streak += 1
+                    if found_data and empty_streak >= 5:
+                        break
+                    continue
+
+                empty_streak = 0
+                if name in {"EQUIPO", "EQUIPOS", "NOMBRE EQUIPO", "DESCRIPCION"}:
+                    continue
+                if name and value > 0:
+                    equipo_map[name] = value
+                    found_data = True
+
+        return equipo_map
+
+    def _normalize_equipo_nombre(self, value) -> str:
+        name = self._normalize_name(value)
+        name = re.sub(r"\s*\([^)]*\)\s*", " ", name).strip()
+        return re.sub(
+            r"\bURETEROSCOPIO\s+RIGIDO\b",
+            "URETEROSCOPIO SEMIRIGIDO",
+            name,
+        )
 
     def _infer_period_from_book(self, sheet_names: List[str]):
         joined = " ".join(self._safe_str(s).upper() for s in sheet_names)
@@ -623,8 +721,16 @@ class UrologyVistos(BaseVistos):
     def build_pre(self):
         self._log("Construyendo cruces PRE por tipo...")
         self.df_pre = self._build_pre_urology()
-        self.df_pre_inter, inter_match = self._build_pre_from_main(self.df_rel_interconsulta, self.PROC_INTERCONSULTA)
-        self.df_pre_seg, seg_match = self._build_pre_from_main(self.df_rel_seguimiento, self.PROC_SEGUIMIENTO)
+        self.df_pre_inter, inter_match = self._build_pre_from_main(
+            self.df_rel_interconsulta,
+            self.PROC_INTERCONSULTA,
+            marcar_valor_cero_no_cobrado=True,
+        )
+        self.df_pre_seg, seg_match = self._build_pre_from_main(
+            self.df_rel_seguimiento,
+            self.PROC_SEGUIMIENTO,
+            marcar_valor_cero_no_cobrado=True,
+        )
         self.df_pre_cons, cons_match = self._build_pre_from_main(self.df_rel_consulta, self.PROC_CONSULTA)
         self.df_pre_cirugia, cir_match = self._build_pre_cirugia()
 
@@ -658,7 +764,8 @@ class UrologyVistos(BaseVistos):
     def _build_pre_from_main(
             self,
             rel_df: pd.DataFrame,
-            allowed_codes: List[str]
+            allowed_codes: List[str],
+            marcar_valor_cero_no_cobrado: bool = False,
     ) -> Tuple[pd.DataFrame,pd.DataFrame]:
 
         columns=list(self.df_main.columns)+[
@@ -732,6 +839,12 @@ class UrologyVistos(BaseVistos):
 
         matched["RELACION MEDICO"] = "RELACION MEDICO"
 
+        matched["_RESALTAR_INTER_VALOR_CERO"] = False
+        if marcar_valor_cero_no_cobrado:
+            valor_cero = matched["VALOR_RELACION"].apply(self._to_number).eq(0)
+            matched.loc[valor_cero, "RELACION MEDICO"] = ""
+            matched.loc[valor_cero, "_RESALTAR_INTER_VALOR_CERO"] = True
+
 
         # ==================================================
         # PACIENTES CARGADOS
@@ -751,6 +864,7 @@ class UrologyVistos(BaseVistos):
         unmatched["PREAUTORIZACION"] = "PREAUTORIZACION"
 
         unmatched["RELACION MEDICO"] = ""
+        unmatched["_RESALTAR_INTER_VALOR_CERO"] = False
 
 
         # ==================================================
@@ -771,7 +885,8 @@ class UrologyVistos(BaseVistos):
         columns = [
             "DOCUMENTO", "NOMBRE_PACIENTE", "FECHA_ING", "FECHA_EB", "FACTURA", "COD_CONTRATO",
             "COD_PROCED", "PROCEDIMIENTO", "FECHA_PRC", "COD_PAQ", "COD_HONO", "DES_HONO",
-            "VR_FACTU", "%_ FACTUR", "VALOR CLINICA", "VALOR SUBTOTAL", "VALOR TOTAL"
+            "VR_FACTU", "%_ FACTUR", "VALOR CLINICA", "VALOR SUBTOTAL", "VALOR TOTAL",
+            "USA_NUEVA_CONTRAOFERTA"
         ]
         if self.df_hosvi is None or self.df_hosvi.empty:
             return pd.DataFrame(columns=columns)
@@ -798,9 +913,6 @@ class UrologyVistos(BaseVistos):
         des_hono_col = col("DES_HONORARIO")
         vr_fact_col = col("VR_FACTURADO")
         pct_col = col("%_FACTURADO")
-        # NUEVA REGLA COOSALUD
-        eps_col = col("EPS")
-
         df = self.df_hosvi.copy()
         df["_doc"] = df[doc_col].apply(self._normalize_id)
         df["_proc"] = df[proc_col].apply(self._normalize_code)
@@ -811,30 +923,13 @@ class UrologyVistos(BaseVistos):
 
             proc_code = r.get("_proc", "")
 
-            # =====================================
-            # NUEVA REGLA COOSALUD
-            # =====================================
-
-            eps_val = ""
-
-            if eps_col:
-                eps_val = r.get(
-                    eps_col,
-                    ""
-                )
-
-            val_clinica = self._get_tarifa_procedimiento(
+            contrato_val = r.get(cont_col, "")
+            pct = self._to_number(r.get(pct_col))
+            val_clinica, usa_nueva_contraoferta = self._obtener_tarifa_comprobante(
                 proc_code,
-                eps_val
+                contrato=contrato_val,
             )
-
-            pct = self._to_number(
-                r.get(pct_col)
-            )
-
-            subtotal = self._round_half_up(
-                val_clinica * pct
-            )
+            subtotal = self._round_half_up(val_clinica * pct)
 
             rows.append(
                 {
@@ -855,6 +950,7 @@ class UrologyVistos(BaseVistos):
                     "VALOR CLINICA": val_clinica,
                     "VALOR SUBTOTAL": subtotal,
                     "VALOR TOTAL": 0.0,
+                    "USA_NUEVA_CONTRAOFERTA": usa_nueva_contraoferta,
                     "_fecha_norm": r.get("_fecha_norm"),
                 }
             )
@@ -866,12 +962,74 @@ class UrologyVistos(BaseVistos):
         out["VALOR SUBTOTAL"] = pd.to_numeric(out["VALOR SUBTOTAL"], errors="coerce").fillna(0.0)
         out["VALOR TOTAL"] = pd.to_numeric(out["VALOR TOTAL"], errors="coerce").fillna(0.0)
 
-        out["_group_total"] = out.groupby(["DOCUMENTO", "_fecha_norm"])["VALOR SUBTOTAL"].transform("sum")
-        out["_group_last"] = out.groupby(["DOCUMENTO", "_fecha_norm"]).cumcount() == (
-            out.groupby(["DOCUMENTO", "_fecha_norm"]).transform("size") - 1
-        )
+        group_cols = ["DOCUMENTO", "_fecha_norm"]
+        grouped = out.groupby(group_cols, sort=False)
+        out["_group_total"] = grouped["VALOR SUBTOTAL"].transform("sum")
+        out["_group_last"] = grouped.cumcount() == (grouped.transform("size") - 1)
+
+        for (documento, fecha), indices in grouped.groups.items():
+            valor_urology = self._obtener_valor_urology_grupo(documento, fecha)
+            if valor_urology is None:
+                continue
+
+            group_total = float(out.loc[indices, "VALOR SUBTOTAL"].sum())
+            if group_total <= valor_urology:
+                continue
+
+            last_idx = indices[-1]
+            exceso = group_total - valor_urology
+            subtotal_ajustado = float(out.at[last_idx, "VALOR SUBTOTAL"]) - exceso
+            porcentaje = float(out.at[last_idx, "%_ FACTUR"])
+
+            if porcentaje != 0:
+                valor_clinica_ajustado = subtotal_ajustado / porcentaje
+                out.at[last_idx, "VALOR CLINICA"] = valor_clinica_ajustado
+                out.at[last_idx, "VALOR SUBTOTAL"] = self._round_half_up(
+                    valor_clinica_ajustado * porcentaje
+                )
+            else:
+                # Un porcentaje cero no permite derivar el subtotal desde la tarifa.
+                # Se conserva la regla de descontar el exceso solo en la última fila.
+                out.at[last_idx, "VALOR SUBTOTAL"] = subtotal_ajustado
+
+        out["_group_total"] = out.groupby(group_cols)["VALOR SUBTOTAL"].transform("sum")
         out.loc[out["_group_last"], "VALOR TOTAL"] = out.loc[out["_group_last"], "_group_total"]
         return out[columns + ["_fecha_norm"]]
+
+    def _obtener_tarifa_comprobante(
+        self,
+        code: str,
+        eps: str = "",
+        contrato: str = "",
+    ) -> Tuple[float, bool]:
+        """Resuelve la tarifa y su origen para un único CUPS."""
+        usa_nueva_contraoferta = self._usa_nueva_contraoferta(code, eps, contrato)
+        return self._get_tarifa_procedimiento(code, eps, contrato), usa_nueva_contraoferta
+
+    def _obtener_valor_urology_grupo(
+        self,
+        documento: str,
+        fecha,
+    ) -> Optional[float]:
+        """Obtiene el valor autorizado total de CIRUGIA para documento y fecha."""
+        if self.df_rel_cirugia is None or self.df_rel_cirugia.empty:
+            return None
+
+        documento = self._normalize_id(documento)
+        fecha = pd.to_datetime(fecha, errors="coerce")
+        if not documento or pd.isna(fecha):
+            return None
+
+        fecha = fecha.normalize()
+        candidatos = self.df_rel_cirugia[
+            (self.df_rel_cirugia["IDENTIFICACION"].apply(self._normalize_id) == documento)
+            & (pd.to_datetime(self.df_rel_cirugia["FECHA"], errors="coerce").dt.normalize() == fecha)
+        ]
+        if candidatos.empty:
+            return None
+
+        valores = candidatos["VALOR PROCEDIMIENTO REL"].apply(self._to_number)
+        return float(valores.sum())
 
     def _build_pre_cirugia(
             self
@@ -1092,6 +1250,20 @@ class UrologyVistos(BaseVistos):
         out.drop(columns=["_id_cross", "_fecha_cross"], inplace=True, errors="ignore")
         return out
 
+    def _calc_valor_clinica_valoracion(self, row) -> object:
+        valor_relacion = self._to_number(row.get("VALOR_RELACION", row.get("VALOR", 0)))
+        preautorizacion = self._normalize_name(row.get("PREAUTORIZACION", ""))
+        no_cobrada_raw = row.get("NO_COBRADA", False)
+        no_cobrada = bool(no_cobrada_raw) if pd.notna(no_cobrada_raw) else False
+
+        if no_cobrada or valor_relacion == 0:
+            return 0
+
+        if preautorizacion == "PREAUTORIZACION":
+            return 43259
+
+        return ""
+
     # =========================================================
     # OUTS
     # =========================================================
@@ -1100,7 +1272,7 @@ class UrologyVistos(BaseVistos):
         rel = self.df_rel_interconsulta.copy()
         columns = [
             "FECHA", "NOMBRE", "IDENTIFICACION", "EPS",
-            "ESPECIALISTA", "VALOR", "COLUMNA",
+            "ESPECIALISTA", "VALOR", "VALOR CLINICA", "COLUMNA",
             "RELACION MEDICO", "PREAUTORIZACION", "OBSERVACION"
         ]
         if rel.empty:
@@ -1119,10 +1291,14 @@ class UrologyVistos(BaseVistos):
             axis=1
         )
         rel["OBSERVACION"] = ""
+        rel["VALOR CLINICA"] = rel.apply(
+            self._calc_valor_clinica_valoracion,
+            axis=1
+        )
 
         out = rel[[
             "FECHA_STR", "NOMBRE", "IDENTIFICACION", "EPS",
-            "ESPECIALISTA", "VALOR", "COLUMNA",
+            "ESPECIALISTA", "VALOR", "VALOR CLINICA", "COLUMNA",
             "RELACION MEDICO", "PREAUTORIZACION", "OBSERVACION"
         ]].rename(columns={"FECHA_STR": "FECHA"})
 
@@ -1140,13 +1316,14 @@ class UrologyVistos(BaseVistos):
             self.df_rel_seguimiento,
             match_df,
             current_sheet_name="SEGUIMIENTO",
+            limpiar_valor_cero_no_cobrado=True,
         )
 
     def _build_out_consulta(self, match_df: pd.DataFrame) -> pd.DataFrame:
         rel = self.df_rel_consulta.copy()
         columns = [
             "FECHA", "CEDULA", "NOMBRE", "ESPECIALISTA",
-            "VALOR", "COLUMNA", "RELACION MEDICO", "PREAUTORIZACION", "OBSERVACION"
+            "VALOR", "VALOR CLINICA", "COLUMNA", "RELACION MEDICO", "PREAUTORIZACION", "OBSERVACION"
         ]
         if rel.empty:
             return pd.DataFrame(columns=columns)
@@ -1158,10 +1335,14 @@ class UrologyVistos(BaseVistos):
         )
         rel["VALOR"] = rel["VALOR_RELACION"]
         rel["OBSERVACION"] = ""
+        rel["VALOR CLINICA"] = rel.apply(
+            self._calc_valor_clinica_valoracion,
+            axis=1
+        )
 
         out = rel[[
             "FECHA_STR", "IDENTIFICACION", "NOMBRE", "ESPECIALISTA",
-            "VALOR", "COLUMNA", "RELACION MEDICO", "PREAUTORIZACION", "OBSERVACION"
+            "VALOR", "VALOR CLINICA", "COLUMNA", "RELACION MEDICO", "PREAUTORIZACION", "OBSERVACION"
         ]].rename(columns={"FECHA_STR": "FECHA", "IDENTIFICACION": "CEDULA"})
 
         out = self._apply_cross_valoration_rule(
@@ -1173,10 +1354,16 @@ class UrologyVistos(BaseVistos):
         )
         return out
 
-    def _build_simple_out(self, rel: pd.DataFrame, match_df: pd.DataFrame, current_sheet_name: str = "") -> pd.DataFrame:
+    def _build_simple_out(
+        self,
+        rel: pd.DataFrame,
+        match_df: pd.DataFrame,
+        current_sheet_name: str = "",
+        limpiar_valor_cero_no_cobrado: bool = False,
+    ) -> pd.DataFrame:
         columns = [
             "FECHA", "NOMBRE", "IDENTIFICACION", "EPS",
-            "ESPECIALISTA", "VALOR", "COLUMNA",
+            "ESPECIALISTA", "VALOR", "VALOR CLINICA", "COLUMNA",
             "RELACION MEDICO", "PREAUTORIZACION", "OBSERVACION"
         ]
         if rel.empty:
@@ -1191,9 +1378,21 @@ class UrologyVistos(BaseVistos):
         rel["VALOR"] = rel["VALOR_RELACION"]
         rel["OBSERVACION"] = ""
 
+        if limpiar_valor_cero_no_cobrado:
+            valor_cero = rel["VALOR_RELACION"].apply(self._to_number).eq(0)
+            matched = rel.index.isin(matched_rel)
+            facturable = ~rel["NO_FACTURABLE"]
+            no_cobrado = valor_cero & matched & facturable
+            rel.loc[no_cobrado, "PREAUTORIZACION"] = ""
+
+        rel["VALOR CLINICA"] = rel.apply(
+            self._calc_valor_clinica_valoracion,
+            axis=1
+        )
+
         out = rel[[
             "FECHA_STR", "NOMBRE", "IDENTIFICACION", "EPS",
-            "ESPECIALISTA", "VALOR", "COLUMNA",
+            "ESPECIALISTA", "VALOR", "VALOR CLINICA", "COLUMNA",
             "RELACION MEDICO", "PREAUTORIZACION", "OBSERVACION"
         ]].rename(columns={"FECHA_STR": "FECHA"})
 
@@ -1246,6 +1445,10 @@ class UrologyVistos(BaseVistos):
         )
         rel["PREAUTORIZACION"] = rel.index.map(lambda i: "PREAUTORIZACION" if i in matched_rel else "")
 
+        sin_preautorizacion = ~rel.index.isin(matched_rel)
+        rel.loc[sin_preautorizacion, "VALOR CLINICA"] = 0.0
+        rel.loc[sin_preautorizacion, "TOTAL"] = 0.0
+
         self.cirugia_totals = {
             "VALOR PROCEDIMIENTO": float(rel["VALOR PROCEDIMIENTO"].sum()),
             "VALOR EQUIPO": float(rel["VALOR EQUIPO"].sum()),
@@ -1284,9 +1487,15 @@ class UrologyVistos(BaseVistos):
 
     def _resolve_equipo_autorizado(self, equipo_val) -> str:
         equipo = self._normalize_name(equipo_val)
-        if self.EQUIPO_AUTORIZADO in equipo:
-            return self.EQUIPO_AUTORIZADO
-        return ""
+        autorizados = []
+        for nombre in self.tarifario_equipo_map:
+            nombre_normalizado = self._normalize_equipo_nombre(nombre)
+            if nombre_normalizado and nombre_normalizado in equipo:
+                if nombre_normalizado not in autorizados:
+                    autorizados.append(nombre_normalizado)
+
+        autorizados.sort(key=equipo.find)
+        return "\n".join(autorizados)
 
     def _calc_valor_clinica_cirugia(self, row) -> float:
 
@@ -1382,9 +1591,17 @@ class UrologyVistos(BaseVistos):
         )
 
     def _equipo_autorizado_valor(self, equipo_autorizado: str) -> float:
-        return float(self.tarifario_equipo_map.get(
-            equipo_autorizado,
-            500000 if equipo_autorizado else 0
+        if not self.pagar_equipos:
+            return 0.0
+
+        nombres = {
+            self._normalize_equipo_nombre(nombre)
+            for nombre in self._safe_str(equipo_autorizado).splitlines()
+            if self._safe_str(nombre)
+        }
+        return float(sum(
+            self.tarifario_equipo_map.get(nombre, 0.0)
+            for nombre in nombres
         ))
 
     def build_pendientes(self):
@@ -1533,16 +1750,16 @@ class UrologyVistos(BaseVistos):
             self._prepare_output_df(self.df_comprobante).to_excel(writer, sheet_name=self.SHEET_COMPROBANTE, index=False)
 
             self._prepare_output_df(self.df_out_cirugia).to_excel(writer, sheet_name=self.SHEET_CIRUGIA, index=False)
-            self._build_pre_export(self.df_pre_cirugia).to_excel(writer, sheet_name=self.SHEET_PRE_CIRUGIA, index=False)
+            self._build_pre_cirugia_export().to_excel(writer, sheet_name=self.SHEET_PRE_CIRUGIA, index=False)
 
             self._prepare_output_df(self.df_out_interconsulta).to_excel(writer, sheet_name=self.SHEET_INTERCONSULTA, index=False)
-            self._build_pre_export(self.df_pre_inter).to_excel(writer, sheet_name=self.SHEET_PRE_INTER, index=False)
+            self._build_pre_inter_export().to_excel(writer, sheet_name=self.SHEET_PRE_INTER, index=False)
 
             self._prepare_output_df(self.df_out_seguimiento).to_excel(writer, sheet_name=self.SHEET_SEGUIMIENTO, index=False)
-            self._build_pre_export(self.df_pre_seg).to_excel(writer, sheet_name=self.SHEET_PRE_SEG, index=False)
+            self._build_pre_inter_export(self.df_pre_seg).to_excel(writer, sheet_name=self.SHEET_PRE_SEG, index=False)
 
             self._prepare_output_df(self.df_out_consulta).to_excel(writer, sheet_name=self.SHEET_CONSULTA, index=False)
-            self._build_pre_export(self.df_pre_cons).to_excel(writer, sheet_name=self.SHEET_PRE_CONS, index=False)
+            self._build_pre_inter_export(self.df_pre_cons).to_excel(writer, sheet_name=self.SHEET_PRE_CONS, index=False)
 
             self._write_pendientes_sheet(writer)
             self._prepare_output_df(self.df_total).to_excel(writer, sheet_name=self.SHEET_TOTAL, index=False, header=False)
@@ -1557,15 +1774,39 @@ class UrologyVistos(BaseVistos):
 
             self._append_cirugia_total_row(
     wb[self.SHEET_CIRUGIA]
-)
 
-# =====================================
-# NUEVA REGLA COOSALUD
-# Resaltar pacientes nueva contraoferta
-# =====================================
+    )
+
+    #=====================================
+
+    #NUEVA REGLA COOSALUD
+
+    #Resaltar pacientes nueva contraoferta
+
+    #=====================================
 
             self._highlight_nueva_contraoferta(
-                wb[self.SHEET_CIRUGIA]
+                wb[self.SHEET_CIRUGIA],
+                self.df_out_cirugia,
+            )
+            self._highlight_nueva_contraoferta(
+                wb[self.SHEET_COMPROBANTE],
+                self.df_comprobante,
+            )
+            self._highlight_pre_inter_valor_cero(wb[self.SHEET_PRE_INTER])
+            self._highlight_pre_inter_valor_cero(wb[self.SHEET_PRE_SEG], self.df_pre_seg)
+
+            self._append_valor_total_row(
+                wb[self.SHEET_INTERCONSULTA],
+                self.df_out_interconsulta,
+            )
+            self._append_valor_total_row(
+                wb[self.SHEET_SEGUIMIENTO],
+                self.df_out_seguimiento,
+            )
+            self._append_valor_total_row(
+                wb[self.SHEET_CONSULTA],
+                self.df_out_consulta,
             )
 
             self._apply_relation_summary(
@@ -1677,6 +1918,57 @@ class UrologyVistos(BaseVistos):
 
         return df
 
+    def _build_pre_cirugia_export(self) -> pd.DataFrame:
+        df = self._build_pre_export(self.df_pre_cirugia)
+        technical_columns = [
+            "PREAUTORIZACION_TXT",
+            "NO_COBRADA",
+            "NO_FACTURABLE",
+            "CUPS",
+            "EQUIPOS",
+            "VALOR PROCEDIMIENTO REL",
+            "VALOR EQUIPO REL",
+            "VALOR TOTAL REL",
+            "FECHA",
+            "IDENTIFICACION",
+            "PROCEDIMIENTO",
+        ]
+        return df.drop(columns=technical_columns, errors="ignore")
+
+    def _build_pre_inter_export(self, source_df: Optional[pd.DataFrame] = None) -> pd.DataFrame:
+        if source_df is None:
+            source_df = self.df_pre_inter
+        df = self._build_pre_export(source_df)
+        technical_columns = [
+            "FECHA_STR",
+            "PREAUTORIZACION_TXT",
+            "NO_COBRADA",
+            "NO_FACTURABLE",
+            "FECHA",
+            "IDENTIFICACION",
+        ]
+        return df.drop(columns=technical_columns, errors="ignore")
+
+    def _highlight_pre_inter_valor_cero(
+        self,
+        ws,
+        source_df: Optional[pd.DataFrame] = None,
+    ) -> None:
+        if source_df is None:
+            source_df = self.df_pre_inter
+        if source_df is None or source_df.empty:
+            return
+
+        flags = source_df.get("_RESALTAR_INTER_VALOR_CERO")
+        if flags is None:
+            return
+
+        yellow = PatternFill("solid", fgColor="FFFF00")
+        for excel_row, should_highlight in enumerate(flags.fillna(False), start=2):
+            if bool(should_highlight):
+                for cell in ws[excel_row]:
+                    cell.fill = yellow
+
     def _write_pendientes_sheet(self, writer):
         self.df_pendientes.to_excel(writer, sheet_name=self.SHEET_PENDIENTES, index=False, header=False)
         ws = writer.book[self.SHEET_PENDIENTES]
@@ -1720,10 +2012,47 @@ class UrologyVistos(BaseVistos):
             ws.cell(r, c).font = red_font
             ws.cell(r, c).border = border
             ws.cell(r, c).alignment = Alignment(horizontal="center", vertical="center")
-            
-    def _highlight_nueva_contraoferta(self, ws):
 
-        if self.df_out_cirugia is None or self.df_out_cirugia.empty:
+    def _append_valor_total_row(self, ws, df: Optional[pd.DataFrame] = None):
+        if df is None or df.empty or "VALOR" not in df.columns:
+            return
+
+        headers = {
+            self._safe_str(ws.cell(1, c).value).upper(): c
+            for c in range(1, ws.max_column + 1)
+        }
+        valor_col = headers.get("VALOR")
+        if not valor_col:
+            return
+
+        first_col = next(
+            (
+                c for c in range(1, ws.max_column + 1)
+                if not ws.column_dimensions[get_column_letter(c)].hidden
+            ),
+            1,
+        )
+        total = df["VALOR"].apply(self._to_number).sum()
+        r = ws.max_row + 1
+
+        ws.cell(r, first_col, "TOTAL")
+        ws.cell(r, valor_col, total)
+
+        yellow = PatternFill("solid", fgColor="FFF2CC")
+        red_font = Font(color="FF0000", bold=True)
+        thin = Side(style="thin", color="000000")
+        border = Border(left=thin, right=thin, top=thin, bottom=thin)
+        for c in sorted({first_col, valor_col}):
+            ws.cell(r, c).fill = yellow
+            ws.cell(r, c).font = red_font
+            ws.cell(r, c).border = border
+            ws.cell(r, c).alignment = Alignment(horizontal="center", vertical="center")
+
+        self._auto_width(ws)
+            
+    def _highlight_nueva_contraoferta(self, ws, df: Optional[pd.DataFrame] = None):
+
+        if df is None or df.empty:
             return
 
         amarillo = PatternFill(
@@ -2008,7 +2337,7 @@ class UrologyVistos(BaseVistos):
             ["SEGUIMIENTO", urology_seg, "", "", "", "", "SEGUIMIENTO", clinica_seg],
             ["CONSULTA EXTERNA", urology_cons, "", "", "", "", "CONSULTA EXTERNA", clinica_cons],
             ["TOTAL", urology_cir + urology_equ + urology_int + urology_seg + urology_cons, "", "", "", "", "TOTAL",
-             clinica_cir + clinica_equ + clinica_int + clinica_seg + clinica_cons],
+            clinica_cir + clinica_equ + clinica_int + clinica_seg + clinica_cons],
         ]
         return pd.DataFrame(total_rows)
 
@@ -2042,16 +2371,18 @@ class UrologyVistos(BaseVistos):
     def _split_codes(self, value) -> List[str]:
         txt = self._safe_str(value).replace(".0", "")
         return re.findall(r"\d{4,}", txt)
-    
+
     def _get_tarifa_procedimiento(
         self,
         code: str,
-        eps: str = ""
+        eps: str = "",
+        contrato: str = "",
     ) -> float:
 
         code = self._normalize_code(code)
 
         eps_norm = self._normalize_name(eps)
+        contrato_norm = self._normalize_name(contrato)
 
         # ==========================================
         # NUEVA REGLA COOSALUD
@@ -2059,6 +2390,8 @@ class UrologyVistos(BaseVistos):
 
         es_coosalud = (
             "COOSALUD" in eps_norm
+            if eps_norm
+            else "COOSALUD" in contrato_norm
         )
 
         if es_coosalud:
@@ -2079,15 +2412,19 @@ class UrologyVistos(BaseVistos):
     def _usa_nueva_contraoferta(
         self,
         code:str,
-        eps:str=""
+        eps:str="",
+        contrato:str="",
     )->bool:
 
         code=self._normalize_code(code)
 
         eps_norm=self._normalize_name(eps)
+        contrato_norm=self._normalize_name(contrato)
 
         es_coosalud=(
             "COOSALUD" in eps_norm
+            if eps_norm
+            else "COOSALUD" in contrato_norm
         )
 
         if not es_coosalud:

@@ -1,0 +1,60 @@
+# =========================================================
+# PYTHON
+# =========================================================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Entornos virtuales
+venv/
+.venv/
+env/
+ENV/
+
+# Empaquetado / distribución estándar de Python
+*.egg-info/
+.eggs/
+
+# =========================================================
+# PYINSTALLER / BUILD
+# =========================================================
+build/
+dist/
+*.spec.bak
+
+# Empaquetados sueltos generados manualmente (ej: dist-1.zip)
+dist-*.zip
+*.zip
+
+# =========================================================
+# VS CODE
+# =========================================================
+.vscode/
+
+# =========================================================
+# ARCHIVOS SENSIBLES (datos de pacientes / médicos / pruebas)
+# =========================================================
+# Excel con información de pacientes/médicos: NUNCA deben subirse al repo
+*.xlsx
+*.xls
+*.xlsm
+
+# Scripts de prueba con datos/casos reales de médicos (información sensible)
+test_*.py
+
+# =========================================================
+# MISCELÁNEOS
+# =========================================================
+# Archivos de sistema operativo
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Logs
+*.log
+
+# Archivos temporales de edición
+*.bak
+*.tmp
+*~
