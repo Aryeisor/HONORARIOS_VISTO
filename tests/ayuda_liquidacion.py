@@ -1,0 +1,44 @@
+"""Ayudas compartidas por las pruebas de cada especialidad."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from honorarios_app.core.processor import Processor, ProcessResult
+from tests.comparar_excel import comparar_libros
+
+DATOS = Path(__file__).resolve().parent / "datos"
+
+
+def buscar_unico(carpeta: str, patron: str) -> Path:
+    """Busca un único archivo en tests/datos/<carpeta>. Si no hay datos, salta la prueba."""
+    base = DATOS / carpeta
+    encontrados = sorted(base.glob(patron)) if base.is_dir() else []
+    if not encontrados:
+        pytest.skip(f"Faltan datos de prueba: {base / patron}")
+    assert len(encontrados) == 1, f"Se esperaba un solo archivo {patron} en {base}, hay {len(encontrados)}"
+    return encontrados[0]
+
+
+def liquidar(especialidad: str, carpeta: str, tmp_path: Path, medico: str = "") -> tuple[ProcessResult, Path]:
+    """Corre la liquidación completa (igual que la interfaz) con la entrada de tests/datos/<carpeta>."""
+    entrada = buscar_unico(carpeta, "*_entrada.xlsx")
+    resultado = Processor().run(
+        specialty_name=especialidad,
+        input_file=str(entrada),
+        output_dir=str(tmp_path),
+        output_filename="salida_prueba.xlsx",
+        doctor_name=medico,
+        progress_callback=lambda porcentaje, mensaje: None,
+    )
+    return resultado, tmp_path / "salida_prueba.xlsx"
+
+
+def verificar_contra_referencia(especialidad: str, carpeta: str, tmp_path: Path) -> None:
+    """Liquida y exige que el Excel generado sea idéntico (valor por valor) a *_salida.xlsx."""
+    esperado = buscar_unico(carpeta, "*_salida.xlsx")
+    resultado, generado = liquidar(especialidad, carpeta, tmp_path)
+    assert resultado.success, f"La liquidación de {especialidad} falló: {resultado.error}"
+    diferencias = comparar_libros(generado, esperado)
+    assert not diferencias, "La salida cambió respecto a la referencia:\n" + "\n".join(diferencias)

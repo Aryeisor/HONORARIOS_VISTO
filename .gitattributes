@@ -1,0 +1,12 @@
+# Git normaliza los fines de línea de los archivos de texto (evita diffs falsos entre Windows y Linux)
+* text=auto
+
+# Archivos binarios: nunca se tocan
+*.xlsx binary
+*.xls binary
+*.xlsm binary
+*.pdf binary
+*.ico binary
+*.png binary
+*.jpg binary
+*.jpeg binary
