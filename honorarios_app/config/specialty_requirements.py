@@ -8,34 +8,6 @@ import pandas as pd
 
 
 SPECIALTY_REQUIREMENTS: dict[str, dict[str, Any]] = {
-    "Cardiosync": {
-        "display_name": "Cardiosync",
-        "required_rules": [
-            {
-                "type": "any_of",
-                "label": "Hoja principal",
-                "options": ["SHEET0", "SHEET(0)"],
-            },
-            {
-                "type": "exact",
-                "label": "Consulta",
-                "value": "consulta",
-            },
-            {
-                "type": "contains_all",
-                "label": "Revisión dispositivos",
-                "parts": ["revision", "dispositivo"],
-            },
-        ],
-        "optional_rules": [],
-        "notes": [
-            "La hoja principal debe llamarse 'Sheet0' o 'Sheet(0)'.",
-            "La hoja 'consulta' es obligatoria.",
-            "La hoja 'revision dispositivos' es obligatoria.",
-            "Si 'consulta' o 'revision dispositivos' no vienen en el mismo archivo, el código puede intentar buscarlas en un archivo compañero dentro de la misma carpeta.",
-            "Para validación previa del usuario, se recomienda que todas las hojas obligatorias estén en el archivo seleccionado.",
-        ],
-    },
     "Nefrología": {
         "display_name": "Nefrología",
         "required_rules": [
@@ -217,47 +189,12 @@ SPECIALTY_REQUIREMENTS: dict[str, dict[str, Any]] = {
             "Si falta una sola hoja obligatoria, el proceso debe bloquearse.",
         ],
     },
-    "Medicina Interna": {
-        "display_name": "Medicina Interna",
-        "required_rules": [
-            {
-                "type": "contains",
-                "label": "RELACION MEDICO",
-                "value": "RELACION MEDICO",
-            },
-            {
-                "type": "main_not_excluded",
-                "label": "Hoja principal",
-                "exclude_exact": [
-                    "RELACION MEDICO",
-                    "SIN NOMBRE",
-                    "DUPLICADOS",
-                    "ANULADOS",
-                    "SHEET(2)",
-                    "PRE",
-                    "PENDIENTES X FACT",
-                ],
-            },
-        ],
-        "optional_rules": [],
-        "notes": [
-            "Aplica para Consultorio Lamar, Fabian Meneses, Luis Rodrigues y Marcos Gracia.",
-            "Debe existir una hoja que contenga 'RELACION MEDICO'.",
-            "Además debe existir una hoja principal distinta de las hojas técnicas o de salida.",
-            "Si falta una sola condición obligatoria, el proceso debe bloquearse.",
-        ],
-    },
 }
 
 
-DOCTORS_BY_SPECIALTY: dict[str, list[str]] = {
-    "Medicina Interna": [
-        "Consultorio Lamar",
-        "Fabian Meneses",
-        "Luis Rodrigues",
-        "Marcos Gracia",
-    ]
-}
+# Ya no hay especialidades que requieran seleccionar médico (Medicina Interna se retiró).
+# Se conserva el mecanismo por si una especialidad futura lo necesita.
+DOCTORS_BY_SPECIALTY: dict[str, list[str]] = {}
 
 
 def normalize_sheet_name(name: str) -> str:
