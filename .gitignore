@@ -58,3 +58,16 @@ desktop.ini
 *.bak
 *.tmp
 *~
+
+# =========================================================
+# PRUEBAS
+# =========================================================
+# Los Excel de tests/datos contienen datos de pacientes: nunca se suben
+# (ya los cubre *.xlsx, esto lo deja explícito para cualquier otro tipo de archivo)
+tests/datos/
+# Las pruebas sí se versionan, aunque coincidan con el patrón test_*.py de arriba
+!tests/test_*.py
+.pytest_cache/
+
+#User
+capturas
