@@ -107,7 +107,7 @@ class BaseVistos(ABC):
 
     def _log(self, msg):
         if self.progress_cb:
-            self.progress_cb(msg, 0)
+            self.progress_cb(msg)
         else:
             print(msg)
 

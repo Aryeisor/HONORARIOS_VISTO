@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import traceback
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -8,6 +9,9 @@ from honorarios_app.config.specialty_requirements import (
     specialty_requires_doctor,
     validate_workbook_for_specialty,
 )
+from honorarios_app.core.errores import traducir_error
+from honorarios_app.core.pasos import SeguimientoPasos
+from honorarios_app.core.registro import RegistroEjecucion
 from honorarios_app.specialties.nefrologia import NefrologiaVistos
 from honorarios_app.specialties.neumologia import NeumologiaVistos
 from honorarios_app.specialties.neurocirugia import NeurocirugiaVistos
@@ -29,6 +33,10 @@ class ProcessResult:
     hojas_generadas: list[str] = field(default_factory=list)
     summary: str = ""
     error: str = ""
+    paso: str = ""
+    causa: str = ""
+    detalle: str = ""
+    log_file: str = ""
 
 
 class Processor:
@@ -44,6 +52,11 @@ class Processor:
         doctor_name: str = "",
         progress_callback: ProgressCallback | None = None,
     ) -> ProcessResult:
+        registro = RegistroEjecucion(specialty_name)
+        registro.info(f"Inicio de liquidación: especialidad={specialty_name}")
+        paso = "Validar parámetros de entrada"
+        seguimiento: SeguimientoPasos | None = None
+
         try:
             self._report(progress_callback, 5, "Validando parámetros de entrada")
             self._validate_inputs(
@@ -57,12 +70,14 @@ class Processor:
             input_path = Path(input_file)
             output_path = Path(output_dir)
 
+            paso = "Validar la estructura del archivo Excel"
             self._report(progress_callback, 15, "Validando estructura del archivo")
             validation_result = self._validate_input_workbook(
                 specialty_name=specialty_name,
                 input_file=input_path,
             )
 
+            paso = "Preparar la especialidad"
             self._report(progress_callback, 30, "Resolviendo procesador de especialidad")
             processor_class = self._resolve_specialty_processor(
                 specialty_name=specialty_name,
@@ -75,14 +90,27 @@ class Processor:
                 output_filename=output_filename,
             )
 
+            def _avance(porcentaje: int, etiqueta: str) -> None:
+                registro.info(f"Paso: {etiqueta}")
+                self._report(progress_callback, porcentaje, etiqueta)
+
+            def _mensaje_especialidad(*args) -> None:
+                if args:
+                    registro.info(str(args[-1]))
+                actual = seguimiento.porcentaje if seguimiento else 45
+                self._forward_specialty_log(progress_callback, actual, *args)
+
             processor_instance = processor_class(
                 input_path=str(input_path),
                 output_path=str(generated_file),
-                progress_cb=lambda *args: self._forward_specialty_log(progress_callback, *args),
+                progress_cb=_mensaje_especialidad,
             )
+            seguimiento = SeguimientoPasos(processor_instance, al_cambiar=_avance)
 
+            paso = "Procesamiento de la especialidad"
             processor_instance.process()
 
+            paso = "Recolectar métricas del procesamiento"
             self._report(progress_callback, 85, "Recolectando métricas del procesamiento")
             specialty_result = self._collect_real_metrics(
                 specialty_name=specialty_name,
@@ -91,6 +119,7 @@ class Processor:
                 output_file=str(generated_file),
             )
 
+            paso = "Construir el resumen final"
             self._report(progress_callback, 95, "Construyendo resumen final")
             result = self._build_result(
                 specialty_name=specialty_name,
@@ -100,11 +129,22 @@ class Processor:
                 specialty_result=specialty_result,
                 validation_result=validation_result,
             )
+            result.log_file = str(registro.ruta) if registro.ruta else ""
 
+            registro.info("Proceso finalizado correctamente")
             self._report(progress_callback, 100, "Proceso finalizado")
             return result
 
         except Exception as exc:
+            if (
+                seguimiento is not None
+                and seguimiento.paso_actual
+                and paso == "Procesamiento de la especialidad"
+            ):
+                paso = seguimiento.paso_actual
+            traducido = traducir_error(exc, paso)
+            registro.error(f"Falló el paso '{traducido.paso}': {traducido.detalle}")
+            registro.error("Traza:\n" + traceback.format_exc())
             return ProcessResult(
                 success=False,
                 specialty=specialty_name,
@@ -115,8 +155,14 @@ class Processor:
                 no_facturables=0,
                 hojas_generadas=[],
                 summary="",
-                error=str(exc),
+                error=traducido.mensaje_usuario(),
+                paso=traducido.paso,
+                causa=traducido.causa,
+                detalle=traducido.detalle,
+                log_file=str(registro.ruta) if registro.ruta else "",
             )
+        finally:
+            registro.cerrar()
 
     # =============================
     # VALIDACIONES
@@ -553,23 +599,29 @@ class Processor:
     def _forward_specialty_log(
         self,
         callback: ProgressCallback | None,
+        porcentaje_actual: int,
         *args,
     ) -> None:
+        """Reenvía un mensaje de la especialidad a la interfaz.
+
+        La especialidad envía solo el texto; el porcentaje es el del paso en curso.
+        Si algún módulo envía (porcentaje, texto) se respeta ese porcentaje.
+        """
         if not callback:
             return
 
         if len(args) == 1:
-            callback(60, str(args[0]))
+            callback(porcentaje_actual, str(args[0]))
             return
 
         if len(args) >= 2:
-            percent = args[0]
-            message = str(args[1])
             try:
-                percent = int(percent)
+                percent = int(args[0])
             except Exception:
-                percent = 60
-            callback(percent, message)
+                percent = porcentaje_actual
+            if percent <= 0:
+                percent = porcentaje_actual
+            callback(percent, str(args[1]))
             return
 
-        callback(60, "Procesando...")
+        callback(porcentaje_actual, "Procesando...")
