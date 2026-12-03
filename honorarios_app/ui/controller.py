@@ -303,11 +303,12 @@ class AppController:
 
         if not result.success:
             self.view.set_estado("Error")
-            self.view.log(f"Error en el procesamiento: {result.error}", "error")
-            self.view.mostrar_error(
-                "Ocurrió un error durante el procesamiento.\n\n"
-                f"Detalle: {result.error}"
-            )
+            self.view.log(f"Error en el procesamiento:\n{result.error}", "error")
+            texto_error = "Ocurrió un error durante el procesamiento.\n\n" f"{result.error}"
+            if result.log_file:
+                self.view.log(f"Registro de esta ejecución: {result.log_file}", "info")
+                texto_error += f"\n\nRegistro técnico: {result.log_file}"
+            self.view.mostrar_error(texto_error)
             return
 
         self.ultimo_archivo_generado = result.output_file

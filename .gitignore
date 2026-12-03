@@ -71,3 +71,6 @@ tests/datos/
 
 #User
 capturas
+
+# Registros de ejecución (se generan junto al .exe)
+logs/
