@@ -15,15 +15,11 @@ Aplicación de escritorio (Windows) para automatizar la liquidación de honorari
 
 ## Especialidades soportadas
 
-- **Cardiosync** — no requiere seleccionar médico.
 - **Nefrología** — no requiere seleccionar médico.
 - **Neumología** — no requiere seleccionar médico.
 - **Neurocirugía** — no requiere seleccionar médico.
 - **Pediatría** — no requiere seleccionar médico.
 - **Urology** — no requiere seleccionar médico.
-- **Medicina Interna** — requiere seleccionar médico: Consultorio Lamar, Fabian Meneses o Marcos Garcia.*
-
-\* Luis Rodriguez está contemplado en la UI pero **aún no tiene backend implementado** (`honorarios_app/core/processor.py`).
 
 Cada especialidad valida, antes de procesar, que el archivo Excel de entrada tenga las hojas obligatorias correspondientes (ver `honorarios_app/config/specialty_requirements.py`). Si falta alguna hoja requerida, el proceso se bloquea y se le informa al usuario qué falta.
 
@@ -50,13 +46,11 @@ HONORARIOS2/
 │   │   └── specialty_factory.py    # Metadatos de especialidades para la UI
 │   ├── specialties/                # Lógica de negocio de cada especialidad
 │   │   ├── base_vistos.py          # Clase base común
-│   │   ├── cardiosync.py
 │   │   ├── nefrologia.py
 │   │   ├── neumologia.py
 │   │   ├── neurocirugia.py
 │   │   ├── pediatria.py
-│   │   ├── urology.py
-│   │   └── medicina_interna/       # Un procesador por médico
+│   │   └── urology.py
 │   ├── ui/                         # Interfaz gráfica (ttkbootstrap / tkinter)
 │   │   ├── main_window.py
 │   │   ├── controller.py

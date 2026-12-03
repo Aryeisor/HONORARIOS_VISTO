@@ -8,21 +8,11 @@ from honorarios_app.config.specialty_requirements import (
     specialty_requires_doctor,
     validate_workbook_for_specialty,
 )
-from honorarios_app.specialties.cardiosync import CardiosyncVistos
 from honorarios_app.specialties.nefrologia import NefrologiaVistos
 from honorarios_app.specialties.neumologia import NeumologiaVistos
 from honorarios_app.specialties.neurocirugia import NeurocirugiaVistos
 from honorarios_app.specialties.pediatria import PediatriaVistos
 from honorarios_app.specialties.urology import UrologyVistos
-from honorarios_app.specialties.medicina_interna.consultorio_lamar import (
-    ConsultorioLamarVistos,
-)
-from honorarios_app.specialties.medicina_interna.fabian_meneses import (
-    FabianMenesesVistos,
-)
-from honorarios_app.specialties.medicina_interna.marcos_garcia import (
-    MarcosGarciaVistos,
-)
 
 ProgressCallback = Callable[[int, str], None]
 
@@ -195,9 +185,6 @@ class Processor:
         if normalized in {"NEUROCIRUGÍA", "NEUROCIRUGIA"}:
             return NeurocirugiaVistos
 
-        if normalized == "CARDIOSYNC":
-            return CardiosyncVistos
-
         if normalized in {"PEDIATRÍA", "PEDIATRIA"}:
             return PediatriaVistos
 
@@ -210,39 +197,8 @@ class Processor:
         if normalized in {"UROLOGY", "UROLOGIA", "UROLOGÍA"}:
             return UrologyVistos
 
-        if normalized == "MEDICINA INTERNA":
-            doctor_norm = self._normalize_doctor_name(doctor_name)
-
-            mapping = {
-                "CONSULTORIO LAMAR": ConsultorioLamarVistos,
-                "FABIAN MENESES": FabianMenesesVistos,
-                "MARCOS GARCIA": MarcosGarciaVistos,
-            }
-
-            processor_class = mapping.get(doctor_norm)
-            if processor_class is None:
-                if doctor_norm in {"LUIS RODRIGUEZ", "LUIS RODRIGUES"}:
-                    raise NotImplementedError(
-                        "Luis Rodriguez aún no está integrado en el backend de Medicina Interna."
-                    )
-                raise NotImplementedError(
-                    f"No hay implementación para el médico '{doctor_name}' en Medicina Interna."
-                )
-            return processor_class
-
         raise NotImplementedError(
             f"Aún no está integrada la ejecución real para la especialidad '{specialty_name}'."
-        )
-
-    def _normalize_doctor_name(self, doctor_name: str) -> str:
-        return (
-            doctor_name.strip()
-            .upper()
-            .replace("Á", "A")
-            .replace("É", "E")
-            .replace("Í", "I")
-            .replace("Ó", "O")
-            .replace("Ú", "U")
         )
 
     # =============================
@@ -275,9 +231,6 @@ class Processor:
         if normalized in {"NEUROCIRUGÍA", "NEUROCIRUGIA"}:
             return self._collect_neurocirugia_metrics(processor_instance, output_file)
 
-        if normalized == "CARDIOSYNC":
-            return self._collect_cardiosync_metrics(processor_instance, output_file)
-
         if normalized in {"PEDIATRÍA", "PEDIATRIA"}:
             return self._collect_pediatria_metrics(processor_instance, output_file)
 
@@ -289,13 +242,6 @@ class Processor:
 
         if normalized in {"UROLOGY", "UROLOGIA", "UROLOGÍA"}:
             return self._collect_urology_metrics(processor_instance, output_file)
-
-        if normalized == "MEDICINA INTERNA":
-            return self._collect_medicina_interna_metrics(
-                doctor_name=doctor_name,
-                processor_instance=processor_instance,
-                output_file=output_file,
-            )
 
         raise NotImplementedError(
             f"No hay recolección de métricas implementada para '{specialty_name}'."
@@ -349,53 +295,6 @@ class Processor:
         return {
             "registros": registros,
             "no_facturables": no_fact_cir + no_fact_inter,
-            "hojas_generadas": hojas_generadas,
-            "output_file_name": Path(output_file).name,
-        }
-
-    def _collect_cardiosync_metrics(
-        self,
-        processor_instance: Any,
-        output_file: str,
-    ) -> dict[str, Any]:
-        registros = len(processor_instance.df_sheet2) if hasattr(processor_instance, "df_sheet2") else 0
-
-        part_cons = 0
-        if hasattr(processor_instance, "df_out_consulta") and not processor_instance.df_out_consulta.empty:
-            if "EPS" in processor_instance.df_out_consulta.columns:
-                part_cons = int(
-                    processor_instance.df_out_consulta["EPS"]
-                    .astype(str)
-                    .str.contains("PARTICULAR", na=False)
-                    .sum()
-                )
-
-        part_disp = 0
-        if hasattr(processor_instance, "df_out_dispositivos") and not processor_instance.df_out_dispositivos.empty:
-            if "EPS" in processor_instance.df_out_dispositivos.columns:
-                part_disp = int(
-                    processor_instance.df_out_dispositivos["EPS"]
-                    .astype(str)
-                    .str.contains("PARTICULAR", na=False)
-                    .sum()
-                )
-
-        hojas_generadas = [
-            "DUPLICADOS",
-            "ANULADOS",
-            "sheet(2)",
-            "PRE CONSULTA",
-            "PRE DISPOSITIVOS",
-            "consulta",
-            "revision dispositivos",
-            "PARTICULARES",
-            "PENDIENTES X FACT",
-            "PEDIR FACT",
-        ]
-
-        return {
-            "registros": registros,
-            "no_facturables": part_cons + part_disp,
             "hojas_generadas": hojas_generadas,
             "output_file_name": Path(output_file).name,
         }
@@ -578,36 +477,6 @@ class Processor:
             "hojas_generadas": hojas_generadas,
             "output_file_name": Path(output_file).name,
             "pendientes_count": pendientes_count,
-        }
-
-    def _collect_medicina_interna_metrics(
-        self,
-        doctor_name: str,
-        processor_instance: Any,
-        output_file: str,
-    ) -> dict[str, Any]:
-        registros = len(processor_instance.df_sheet2) if hasattr(processor_instance, "df_sheet2") else 0
-        pre_count = len(processor_instance.df_pre) if hasattr(processor_instance, "df_pre") and processor_instance.df_pre is not None else 0
-        pendientes_count = len(processor_instance.df_pendientes) if hasattr(processor_instance, "df_pendientes") and processor_instance.df_pendientes is not None else 0
-
-        hojas_generadas = [
-            "SIN NOMBRE",
-            "DUPLICADOS",
-            "ANULADOS",
-            "sheet(2)",
-            "PRE",
-            "PENDIENTES X FACT",
-            "RELACION MEDICO",
-        ]
-
-        return {
-            "registros": registros,
-            "no_facturables": pendientes_count,
-            "hojas_generadas": hojas_generadas,
-            "output_file_name": Path(output_file).name,
-            "pre_count": pre_count,
-            "pendientes_count": pendientes_count,
-            "doctor_name": doctor_name,
         }
 
     # =============================

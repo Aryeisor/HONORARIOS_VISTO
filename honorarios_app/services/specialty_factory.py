@@ -12,13 +12,11 @@ from honorarios_app.config.specialty_requirements import (
 
 
 SPECIALTY_ORDER = [
-    "Cardiosync",
     "Nefrología",
     "Neumología",
     "Neurocirugía",
     "Pediatría",
     "Urology",
-    "Medicina Interna",
 ]
 
 

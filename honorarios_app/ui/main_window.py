@@ -311,8 +311,7 @@ class MainWindow:
         )
         ToolTip(
             self.combo_medico,
-            "Selecciona el médico o grupo cuando la especialidad lo requiera. "
-            "En Medicina Interna este campo define el backend específico que se ejecutará.",
+            "Selecciona el médico o grupo cuando la especialidad lo requiera.",
         )
 
         tb.Label(form_frame, text="Archivo Excel:").grid(row=2, column=0, sticky="w", pady=6)
