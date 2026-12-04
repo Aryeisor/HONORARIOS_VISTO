@@ -2,21 +2,34 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
-from tkinter import Canvas, Text, Toplevel, messagebox
+from tkinter import Canvas, Label as TkLabel, Text, Toplevel, messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
 
 import ttkbootstrap as tb
 from ttkbootstrap.constants import *
 
+from honorarios_app.config.preferencias import guardar_preferencias, cargar_preferencias
 from honorarios_app.services.specialty_factory import get_all_specialties
 from honorarios_app.specialties.registro import requiere_prevalidacion_formulario
+from honorarios_app.ui.ayuda_texto import GUIA_RAPIDA
 from honorarios_app.ui.controller import AppController
+from honorarios_app.ui.paleta import MODO_CLARO, MODO_OSCURO, paleta, tema_de_modo
+
+SECCIONES = (
+    ("liquidar", "Liquidar"),
+    ("tarifas", "Tarifas"),
+    ("historial", "Historial"),
+    ("ayuda", "Ayuda"),
+)
+
+TEXTO_REVISION_INICIAL = "Elige la especialidad y el archivo: el programa lo revisa solo."
 
 
 class ToolTip:
-    def __init__(self, widget, text: str) -> None:
+    def __init__(self, widget, text: str, colores=None) -> None:
         self.widget = widget
         self.text = text
+        self.colores = colores or (lambda: paleta(MODO_CLARO))
         self.tipwindow = None
         self.widget.bind("<Enter>", self.show_tip)
         self.widget.bind("<Leave>", self.hide_tip)
@@ -25,6 +38,7 @@ class ToolTip:
         if self.tipwindow or not self.text:
             return
 
+        colores = self.colores()
         x = self.widget.winfo_rootx() + 20
         y = self.widget.winfo_rooty() + self.widget.winfo_height() + 5
 
@@ -37,8 +51,8 @@ class ToolTip:
             text=self.text,
             justify="left",
             padding=8,
-            background="#FFFDEB",
-            foreground="#1F2D3D",
+            background=colores["tip_fondo"],
+            foreground=colores["tip_texto"],
             relief="solid",
             borderwidth=1,
             font=("Segoe UI", 9),
@@ -52,6 +66,52 @@ class ToolTip:
             self.tipwindow = None
 
 
+class PaginaScroll(tb.Frame):
+    """Página que se estira para llenar la ventana y, si no cabe, muestra barra de desplazamiento.
+
+    Es lo que permite usar el programa en un portátil o con escalado alto de Windows:
+    cuando la ventana es pequeña el contenido se desplaza en lugar de quedar cortado.
+    """
+
+    def __init__(self, parent) -> None:
+        super().__init__(parent)
+        self.canvas = Canvas(self, highlightthickness=0, borderwidth=0, yscrollincrement=30)
+        self.barra = tb.Scrollbar(self, orient=VERTICAL, command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=self.barra.set)
+        self.canvas.pack(side=LEFT, fill=BOTH, expand=YES)
+        self._barra_visible = False
+
+        self.interior = tb.Frame(self.canvas, padding=(16, 8))
+        self._ventana = self.canvas.create_window((0, 0), window=self.interior, anchor="nw")
+        self.interior.bind("<Configure>", self._ajustar)
+        self.canvas.bind("<Configure>", self._ajustar)
+
+    def _ajustar(self, _event=None) -> None:
+        ancho = self.canvas.winfo_width()
+        alto_canvas = self.canvas.winfo_height()
+        alto_contenido = self.interior.winfo_reqheight()
+        alto = max(alto_contenido, alto_canvas)
+        self.canvas.itemconfigure(self._ventana, width=ancho, height=alto)
+        self.canvas.configure(scrollregion=(0, 0, ancho, alto))
+
+        necesita_barra = alto_contenido > alto_canvas > 1
+        if necesita_barra and not self._barra_visible:
+            self.barra.pack(side=RIGHT, fill=Y)
+            self._barra_visible = True
+        elif not necesita_barra and self._barra_visible:
+            self.barra.pack_forget()
+            self._barra_visible = False
+
+    def desplazar(self, delta: int) -> None:
+        if not self._barra_visible:
+            return
+        pasos = -1 if delta > 0 else 1
+        self.canvas.yview_scroll(pasos * 2, "units")
+
+    def colorear(self, fondo: str) -> None:
+        self.canvas.configure(background=fondo)
+
+
 class MainWindow:
     def __init__(self, root: tb.Window, settings: dict | None = None) -> None:
         self.root = root
@@ -59,661 +119,581 @@ class MainWindow:
         self.controller = AppController(self)
         self.style = tb.Style()
 
+        preferencias = cargar_preferencias()
+        self.modo = preferencias.get("modo", MODO_CLARO)
+        self.colores = paleta(self.modo)
+
+        self.paginas: dict[str, tb.Frame] = {}
+        self.botones_menu: dict[str, tb.Button] = {}
+        self.seccion_actual = "liquidar"
+        self._especialidad_resumen = "—"
+        self._registros_resumen: int | str = 0
+        self._no_fact_resumen: int | str = 0
+
         self._configurar_ventana()
-        self._crear_estilos()
-        self._crear_layout()
-        self._crear_header()
-        self._crear_metricas()
-        self._crear_panel_principal()
-        self._crear_bitacora()
+        self._aplicar_modo(guardar=False)
         self._crear_footer()
         self._crear_status_bar()
+        self._crear_cuerpo()
+        self._crear_menu()
+        self._crear_paginas()
+        self.mostrar_seccion("liquidar")
+        self.root.bind_all("<MouseWheel>", self._on_rueda, add="+")
+        self.log("Sistema iniciado correctamente.", "ok")
 
     # =============================
     # CONFIGURACIÓN GENERAL
     # =============================
     def _configurar_ventana(self) -> None:
         self.root.title("HONORARIOS APP - Módulo 2")
-        self.root.minsize(1180, 760)
+
+    # =============================
+    # MODO CLARO / OSCURO
+    # =============================
+    def _tema_para(self, modo: str) -> str:
+        return tema_de_modo(modo, self.settings.get("theme"))
+
+    def _aplicar_modo(self, guardar: bool = True) -> None:
+        """Cambia el tema de ttkbootstrap y vuelve a pintar los estilos propios con la paleta del modo."""
+        self.colores = paleta(self.modo)
+        try:
+            self.style.theme_use(self._tema_para(self.modo))
+        except Exception:  # noqa: BLE001 - si el tema no existe, se queda con el actual
+            pass
+        self._crear_estilos()
+        self._pintar_widgets_sin_estilo()
+        if guardar:
+            guardar_preferencias({"modo": self.modo})
+
+    def alternar_modo(self) -> None:
+        """Cambia de modo tapando la ventana con una cortina del color nuevo.
+
+        ttkbootstrap tarda en reconstruir los estilos; sin cortina se ve repintar por partes.
+        """
+        nuevo = MODO_OSCURO if self.modo == MODO_CLARO else MODO_CLARO
+        colores_nuevos = paleta(nuevo)
+        cortina = TkLabel(
+            self.root,
+            text="Cambiando a modo " + nuevo + "…",
+            font=("Segoe UI", 14),
+            background=colores_nuevos["fondo"],
+            foreground=colores_nuevos["texto_suave"],
+        )
+        cortina.place(x=0, y=0, relwidth=1, relheight=1)
+        cortina.lift()
+        self.root.update()
+        try:
+            self.modo = nuevo
+            self._aplicar_modo(guardar=True)
+            self._actualizar_texto_boton_modo()
+            self.root.update_idletasks()
+        finally:
+            cortina.destroy()
+        self.log(f"Modo {self.modo} activado.", "info")
+
+    def _actualizar_texto_boton_modo(self) -> None:
+        if hasattr(self, "btn_modo"):
+            self.btn_modo.config(text="Modo claro" if self.modo == MODO_OSCURO else "Modo oscuro")
+
+    def _pintar_widgets_sin_estilo(self) -> None:
+        """Los widgets clásicos de Tk (no ttk) no siguen el tema: se pintan a mano."""
+        c = self.colores
+        try:
+            self.root.configure(background=c["fondo"])
+        except Exception:  # noqa: BLE001
+            pass
+        for pagina in self.paginas.values():
+            if isinstance(pagina, PaginaScroll):
+                pagina.colorear(c["fondo"])
+        if hasattr(self, "txt_log"):
+            self.txt_log.config(
+                background=c["bitacora_fondo"],
+                foreground=c["bitacora_texto"],
+                insertbackground=c["bitacora_texto"],
+            )
+            self.txt_log.tag_configure("ok", foreground=c["ok_texto"])
+            self.txt_log.tag_configure("warn", foreground=c["aviso_texto"])
+            self.txt_log.tag_configure("error", foreground=c["error_texto"])
+        if hasattr(self, "txt_ayuda"):
+            self.txt_ayuda.config(
+                background=c["ayuda_fondo"],
+                foreground=c["ayuda_texto"],
+                insertbackground=c["ayuda_texto"],
+            )
 
     # =============================
     # ESTILOS VISUALES
     # =============================
+    def _boton(self, nombre: str, fondo: str, hover: str, texto: str, negrita: bool, relleno) -> None:
+        self.style.configure(
+            nombre,
+            font=("Segoe UI", 10, "bold" if negrita else "normal"),
+            foreground=texto,
+            background=fondo,
+            bordercolor=fondo,
+            lightcolor=fondo,
+            darkcolor=fondo,
+            focuscolor=fondo,
+            borderwidth=1,
+            focusthickness=0,
+            padding=relleno,
+        )
+        self.style.map(
+            nombre,
+            background=[("active", hover), ("pressed", hover)],
+            bordercolor=[("active", hover)],
+            lightcolor=[("active", hover)],
+            darkcolor=[("active", hover)],
+            foreground=[("disabled", self.colores["texto_suave"])],
+        )
+
     def _crear_estilos(self) -> None:
-        self.colors = {
-            "bg_soft": "#EEF5FB",
-            "panel_bg": "#F7FBFF",
-            "card_bg": "#DCEBFA",
-            "card_border": "#BCD3EA",
-            "primary": "#5B9BD5",
-            "primary_dark": "#2F75B5",
-            "primary_soft": "#D9EAF7",
-            "primary_hover": "#7FB3E1",
-            "secondary_bg": "#EAF3FB",
-            "accent_warn": "#F6C344",
-            "accent_success": "#4F9D69",
-            "text_dark": "#0F2740",
-            "text_muted": "#3F6283",
-            "log_bg": "#F4F9FE",
-            "border": "#C8DAEC",
-            "footer_fg": "#5B6F82",
-        }
+        c = self.colores
+        s = self.style
 
-        try:
-            self.root.configure(background=self.colors["bg_soft"])
-        except Exception:
-            pass
+        # Base: todo lo que no lleva estilo propio toma el fondo y el texto del modo.
+        s.configure("TFrame", background=c["fondo"])
+        s.configure("TLabel", background=c["fondo"], foreground=c["texto"])
+        s.configure("TLabelframe", background=c["fondo"], bordercolor=c["borde"])
+        s.configure("TLabelframe.Label", background=c["fondo"], foreground=c["texto_suave"], font=("Segoe UI", 10))
+        s.configure("TSeparator", background=c["borde"])
 
-        self.style.configure(
-            "BluePrimary.TButton",
-            font=("Segoe UI", 10, "bold"),
-            foreground="#FFFFFF",
-            background=self.colors["primary_dark"],
-            borderwidth=1,
-            focusthickness=0,
-            padding=10,
-        )
-        self.style.map(
-            "BluePrimary.TButton",
-            background=[("active", self.colors["primary"]), ("pressed", self.colors["primary_dark"])],
-            foreground=[("disabled", "#E6EEF7")],
-        )
+        # Menú lateral
+        s.configure("Menu.TFrame", background=c["menu_fondo"])
+        s.configure("MenuTitulo.TLabel", background=c["menu_fondo"], foreground=c["texto"], font=("Segoe UI", 13, "bold"))
+        s.configure("MenuSub.TLabel", background=c["menu_fondo"], foreground=c["texto_suave"], font=("Segoe UI", 9))
+        self._boton("Menu.TButton", c["menu_fondo"], c["menu_activo"], c["texto"], False, (14, 10))
+        self._boton("MenuActivo.TButton", c["menu_activo"], c["menu_activo"], c["texto"], True, (14, 10))
+        s.configure("Menu.TButton", anchor="w")
+        s.configure("MenuActivo.TButton", anchor="w")
+        self._boton("MenuModo.TButton", c["modo_fondo"], c["modo_hover"], c["texto"], False, (10, 8))
 
-        self.style.configure(
-            "BlueSoft.TButton",
-            font=("Segoe UI", 10),
-            foreground=self.colors["text_dark"],
-            background=self.colors["primary_soft"],
-            borderwidth=1,
-            focusthickness=0,
-            padding=10,
-        )
-        self.style.map(
-            "BlueSoft.TButton",
-            background=[("active", "#C7DDF2"), ("pressed", "#B8D3EE")],
-            foreground=[("disabled", "#7A94AE")],
-        )
-
-        self.style.configure(
-            "BlueInfo.TButton",
-            font=("Segoe UI", 9, "bold"),
-            foreground="#FFFFFF",
-            background=self.colors["primary"],
-            borderwidth=1,
-            focusthickness=0,
-            padding=8,
-        )
-        self.style.map(
-            "BlueInfo.TButton",
-            background=[("active", self.colors["primary_hover"]), ("pressed", self.colors["primary_dark"])],
-        )
-
-        self.style.configure(
-            "WarningSoft.TButton",
-            font=("Segoe UI", 10),
-            foreground=self.colors["text_dark"],
-            background="#FCECC2",
-            borderwidth=1,
-            focusthickness=0,
-            padding=10,
-        )
-        self.style.map(
-            "WarningSoft.TButton",
-            background=[("active", "#F7E09B"), ("pressed", "#F3D36A")],
-        )
-
-        self.style.configure(
-            "Card.TFrame",
-            background=self.colors["card_bg"],
-            borderwidth=1,
-            relief="solid",
-        )
-
-        self.style.configure(
-            "SoftPanel.TLabelframe",
-            background=self.colors["panel_bg"],
-            borderwidth=1,
-            relief="solid",
-        )
-        self.style.configure(
-            "SoftPanel.TLabelframe.Label",
-            background=self.colors["bg_soft"],
-            foreground=self.colors["text_muted"],
-            font=("Segoe UI", 10),
-        )
-
-        self.style.configure(
-            "Footer.TLabel",
-            font=("Segoe UI", 9),
-            foreground=self.colors["footer_fg"],
-            background=self.colors["bg_soft"],
-        )
-
-    # =============================
-    # LAYOUT BASE
-    # =============================
-    def _crear_layout(self) -> None:
-        self.container = tb.Frame(self.root, padding=15)
-        self.container.pack(fill=BOTH, expand=YES)
-
-    # =============================
-    # HEADER
-    # =============================
-    def _crear_header(self) -> None:
-        header_frame = tb.Frame(self.container)
-        header_frame.pack(fill=X, pady=(0, 15))
-
-        title = tb.Label(
-            header_frame,
-            text="HONORARIOS POR LO VISTO - MÓDULO 2",
-            font=("Segoe UI", 20, "bold"),
+        # Tarjetas de los tres pasos
+        s.configure("Tarjeta.TFrame", background=c["tarjeta"], bordercolor=c["borde"], borderwidth=1, relief="solid")
+        s.configure("TarjetaPlana.TFrame", background=c["tarjeta"])
+        s.configure("Tarjeta.TLabel", background=c["tarjeta"], foreground=c["texto"], font=("Segoe UI", 10))
+        s.configure("TarjetaTitulo.TLabel", background=c["tarjeta"], foreground=c["texto"], font=("Segoe UI", 11, "bold"))
+        s.configure("TarjetaSuave.TLabel", background=c["tarjeta"], foreground=c["texto_suave"], font=("Segoe UI", 9))
+        s.configure(
+            "Paso.TLabel",
+            background=c["primario"],
+            foreground=c["primario_texto"],
+            font=("Segoe UI", 11, "bold"),
             anchor="center",
-            foreground=self.colors["text_dark"],
+            padding=(9, 3),
         )
-        title.pack(fill=X)
 
-        subtitle = tb.Label(
-            header_frame,
-            text="Liquidación de Honorarios por lo Visto",
-            font=("Segoe UI", 11),
-            anchor="center",
-            foreground=self.colors["primary_dark"],
-        )
-        subtitle.pack(fill=X, pady=(2, 0))
+        # Textos de página
+        s.configure("Titulo.TLabel", background=c["fondo"], foreground=c["texto"], font=("Segoe UI", 18, "bold"))
+        s.configure("Suave.TLabel", background=c["fondo"], foreground=c["texto_suave"], font=("Segoe UI", 9))
+        s.configure("Estado.TLabel", background=c["fondo"], foreground=c["primario"], font=("Segoe UI", 10, "bold"))
+
+        # Avisos de color (revisión del archivo, mensajes de página)
+        for nombre, fondo, texto in (
+            ("Ok.TLabel", "ok_fondo", "ok_texto"),
+            ("Aviso.TLabel", "aviso_fondo", "aviso_texto"),
+            ("Error.TLabel", "error_fondo", "error_texto"),
+            ("Info.TLabel", "info_fondo", "info_texto"),
+        ):
+            s.configure(nombre, background=c[fondo], foreground=c[texto], font=("Segoe UI", 9), padding=(10, 7))
+
+        # Botones
+        self._boton("Primario.TButton", c["primario"], c["primario_hover"], c["primario_texto"], True, 10)
+        self._boton("Suave.TButton", c["suave"], c["suave_hover"], c["suave_texto"], False, 10)
+        self._boton("Pequeno.TButton", c["primario"], c["primario_hover"], c["primario_texto"], True, 7)
+
+        # Pie y barra de estado
+        s.configure("Pie.TLabel", font=("Segoe UI", 9), foreground=c["texto_suave"], background=c["fondo"])
+        s.configure("Barra.TLabel", font=("Segoe UI", 9), foreground=c["texto"], background=c["menu_fondo"])
 
     # =============================
-    # MÉTRICAS
+    # ESTRUCTURA: MENÚ + CONTENIDO
     # =============================
-    def _crear_metricas(self) -> None:
-        metrics_frame = tb.Frame(self.container)
-        metrics_frame.pack(fill=X, pady=10)
+    def _crear_cuerpo(self) -> None:
+        self.cuerpo = tb.Frame(self.root)
+        self.cuerpo.pack(fill=BOTH, expand=YES)
+        self.cuerpo.columnconfigure(1, weight=1)
+        self.cuerpo.rowconfigure(0, weight=1)
 
-        metrics_frame.columnconfigure((0, 1, 2, 3), weight=1)
+    def _crear_menu(self) -> None:
+        menu = tb.Frame(self.cuerpo, style="Menu.TFrame", padding=(10, 16))
+        menu.grid(row=0, column=0, sticky="ns")
 
-        self.metric_especialidad = self._crear_tarjeta(metrics_frame, "Especialidad", "—", 0)
-        self.metric_registros = self._crear_tarjeta(metrics_frame, "Registros", "0", 1)
-        self.metric_no_fact = self._crear_tarjeta(metrics_frame, "No Facturables", "0", 2)
-        self.metric_estado = self._crear_tarjeta(metrics_frame, "Estado", "En espera", 3)
+        tb.Label(menu, text="HONORARIOS", style="MenuTitulo.TLabel").pack(anchor="w", padx=6)
+        tb.Label(menu, text="Por lo visto · Módulo 2", style="MenuSub.TLabel").pack(anchor="w", padx=6, pady=(0, 16))
 
-    def _crear_tarjeta(self, parent, titulo: str, valor: str, col: int):
-        frame = tb.Frame(parent, padding=12, style="Card.TFrame")
-        frame.grid(row=0, column=col, padx=5, sticky="nsew")
+        for clave, texto in SECCIONES:
+            boton = tb.Button(
+                menu,
+                text=texto,
+                style="Menu.TButton",
+                command=lambda k=clave: self.mostrar_seccion(k),
+            )
+            boton.pack(fill=X, pady=2)
+            self.botones_menu[clave] = boton
 
-        label_titulo = tb.Label(
-            frame,
-            text=titulo,
-            font=("Segoe UI", 9),
-            foreground=self.colors["text_muted"],
-            background=self.colors["card_bg"],
+        tb.Separator(menu).pack(fill=X, pady=(18, 12))
+        self.btn_modo = tb.Button(
+            menu,
+            text="Modo claro" if self.modo == MODO_OSCURO else "Modo oscuro",
+            style="MenuModo.TButton",
+            command=self.alternar_modo,
         )
-        label_titulo.pack(anchor="w")
-
-        label_valor = tb.Label(
-            frame,
-            text=valor,
-            font=("Segoe UI", 15, "bold"),
-            foreground=self.colors["text_dark"],
-            background=self.colors["card_bg"],
+        self.btn_modo.pack(fill=X)
+        ToolTip(
+            self.btn_modo,
+            "Cambia entre colores claros y oscuros. El programa recuerda tu elección.",
+            lambda: self.colores,
         )
-        label_valor.pack(anchor="w", pady=(6, 0))
 
-        return label_valor
+    def _crear_paginas(self) -> None:
+        self.zona = tb.Frame(self.cuerpo)
+        self.zona.grid(row=0, column=1, sticky="nsew")
+        self.zona.columnconfigure(0, weight=1)
+        self.zona.rowconfigure(0, weight=1)
+
+        self.paginas["liquidar"] = self._crear_pagina_liquidar()
+        self.paginas["tarifas"] = self._crear_pagina_tarifas()
+        self.paginas["historial"] = self._crear_pagina_historial()
+        self.paginas["ayuda"] = self._crear_pagina_ayuda()
+        for pagina in self.paginas.values():
+            pagina.grid(row=0, column=0, sticky="nsew")
+
+        self._pintar_widgets_sin_estilo()
+
+    def mostrar_seccion(self, clave: str) -> None:
+        if clave not in self.paginas:
+            return
+        self.seccion_actual = clave
+        self.paginas[clave].tkraise()
+        for nombre, boton in self.botones_menu.items():
+            boton.config(style="MenuActivo.TButton" if nombre == clave else "Menu.TButton")
+        if clave == "historial":
+            self.refrescar_historial()
+
+    def _on_rueda(self, event) -> None:
+        """La rueda del ratón desplaza la página, salvo sobre listas y cuadros de texto que ya la usan."""
+        if isinstance(event.widget, (Text, ttk.Treeview, ttk.Combobox)):
+            return
+        pagina = self.paginas.get(self.seccion_actual)
+        if isinstance(pagina, PaginaScroll):
+            pagina.desplazar(event.delta)
+
+    def _ajustar_texto(self, etiqueta, contenedor, margen: int = 70) -> None:
+        """Hace que un texto largo se parta en líneas según el ancho disponible."""
+        contenedor.bind(
+            "<Configure>",
+            lambda e: etiqueta.config(wraplength=max(220, e.width - margen)),
+            add="+",
+        )
 
     # =============================
-    # PANEL PRINCIPAL
+    # PÁGINA: LIQUIDAR
     # =============================
-    def _crear_panel_principal(self) -> None:
-        main_frame = tb.Frame(self.container)
-        main_frame.pack(fill=BOTH, expand=YES, pady=10)
+    def _tarjeta_paso(self, padre, numero: int, titulo: str):
+        tarjeta = tb.Frame(padre, style="Tarjeta.TFrame", padding=10)
+        tarjeta.columnconfigure(1, weight=1)
+        tb.Label(tarjeta, text=str(numero), style="Paso.TLabel").grid(row=0, column=0, sticky="n", padx=(0, 12))
+        contenido = tb.Frame(tarjeta, style="TarjetaPlana.TFrame")
+        contenido.grid(row=0, column=1, sticky="ew")
+        contenido.columnconfigure(0, weight=1)
+        tb.Label(contenido, text=titulo, style="TarjetaTitulo.TLabel").grid(row=0, column=0, columnspan=2, sticky="w")
+        return tarjeta, contenido
 
-        main_frame.columnconfigure(0, weight=4)
-        main_frame.columnconfigure(1, weight=1)
-        main_frame.rowconfigure(0, weight=1)
+    def _crear_pagina_liquidar(self) -> PaginaScroll:
+        pagina = PaginaScroll(self.zona)
+        marco = pagina.interior
+        marco.columnconfigure(0, weight=1)
 
-        # Panel formulario
-        form_frame = tb.Labelframe(
-            main_frame,
-            text="Parámetros de procesamiento",
-            padding=15,
-            style="SoftPanel.TLabelframe",
-        )
-        form_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
+        encabezado = tb.Frame(marco)
+        encabezado.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+        encabezado.columnconfigure(0, weight=1)
+        tb.Label(encabezado, text="Liquidar", style="Titulo.TLabel").grid(row=0, column=0, sticky="w")
+        self.lbl_estado = tb.Label(encabezado, text="Estado: En espera", style="Estado.TLabel")
+        self.lbl_estado.grid(row=0, column=1, sticky="e")
 
-        tb.Label(form_frame, text="Especialidad:").grid(row=0, column=0, sticky="w", pady=6)
-
-        self.combo_especialidad = tb.Combobox(
-            form_frame,
-            values=get_all_specialties(),
-            state="readonly",
-        )
-        self.combo_especialidad.grid(row=0, column=1, columnspan=2, sticky="ew", pady=6)
+        # Paso 1 · Especialidad
+        t1, c1 = self._tarjeta_paso(marco, 1, "Especialidad")
+        t1.grid(row=1, column=0, sticky="ew", pady=3)
+        self.combo_especialidad = tb.Combobox(c1, values=get_all_specialties(), state="readonly")
+        self.combo_especialidad.grid(row=1, column=0, sticky="ew", pady=(6, 0))
         self.combo_especialidad.bind(
             "<<ComboboxSelected>>",
             lambda event: self.controller.on_specialty_changed(),
         )
         ToolTip(
             self.combo_especialidad,
-            "Selecciona la especialidad médica que deseas procesar. "
-            "Esto define la lógica de validación, las hojas obligatorias y las reglas de negocio.",
+            "Selecciona la especialidad médica que deseas liquidar. "
+            "Esto define las hojas obligatorias y las reglas de pago.",
+            lambda: self.colores,
         )
+        btn_requisitos = tb.Button(
+            c1,
+            text="Ver requisitos",
+            style="Suave.TButton",
+            command=self.controller.validar_especialidad,
+        )
+        btn_requisitos.grid(row=1, column=1, padx=(8, 0), pady=(6, 0))
+        ToolTip(btn_requisitos, "Muestra las hojas que debe traer el Excel de esta especialidad.", lambda: self.colores)
 
-        tb.Label(form_frame, text="Archivo Excel:").grid(row=2, column=0, sticky="w", pady=6)
-
-        self.entry_archivo = tb.Entry(form_frame)
-        self.entry_archivo.grid(row=2, column=1, sticky="ew", pady=6)
-
+        # Paso 2 · Archivo de Hosvital
+        t2, c2 = self._tarjeta_paso(marco, 2, "Archivo de Hosvital")
+        t2.grid(row=2, column=0, sticky="ew", pady=3)
+        self.entry_archivo = tb.Entry(c2)
+        self.entry_archivo.grid(row=1, column=0, sticky="ew", pady=(6, 0))
         self.btn_archivo = tb.Button(
-            form_frame,
-            text="Seleccionar",
-            style="BlueInfo.TButton",
+            c2,
+            text="Elegir…",
+            style="Pequeno.TButton",
             command=self.controller.seleccionar_archivo,
         )
-        self.btn_archivo.grid(row=2, column=2, padx=5)
+        self.btn_archivo.grid(row=1, column=1, padx=(8, 0), pady=(6, 0))
         ToolTip(
             self.btn_archivo,
-            "Carga el archivo Excel de entrada que será validado y procesado por la especialidad seleccionada.",
+            "Carga el archivo Excel exportado de Hosvital. Se revisa automáticamente al elegirlo.",
+            lambda: self.colores,
         )
+        self.lbl_revision = tb.Label(c2, text=TEXTO_REVISION_INICIAL, style="Info.TLabel", justify="left")
+        self.lbl_revision.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        self._ajustar_texto(self.lbl_revision, c2, margen=30)
 
-        tb.Label(form_frame, text="Carpeta de salida:").grid(row=3, column=0, sticky="w", pady=6)
-
-        self.entry_salida = tb.Entry(form_frame)
-        self.entry_salida.grid(row=3, column=1, sticky="ew", pady=6)
-
+        # Paso 3 · Dónde guardar
+        t3, c3 = self._tarjeta_paso(marco, 3, "Dónde guardar")
+        t3.grid(row=3, column=0, sticky="ew", pady=3)
+        self.entry_salida = tb.Entry(c3)
+        self.entry_salida.grid(row=1, column=0, sticky="ew", pady=(6, 0))
         self.btn_salida = tb.Button(
-            form_frame,
-            text="Seleccionar",
-            style="BlueInfo.TButton",
+            c3,
+            text="Elegir…",
+            style="Pequeno.TButton",
             command=self.controller.seleccionar_carpeta_salida,
         )
-        self.btn_salida.grid(row=3, column=2, padx=5)
-        ToolTip(
-            self.btn_salida,
-            "Selecciona la carpeta donde se guardará el archivo final generado por el sistema.",
+        self.btn_salida.grid(row=1, column=1, padx=(8, 0), pady=(6, 0))
+        ToolTip(self.btn_salida, "Carpeta donde se guardará el archivo generado.", lambda: self.colores)
+
+        tb.Label(c3, text="Nombre del archivo", style="Tarjeta.TLabel").grid(
+            row=2, column=0, columnspan=2, sticky="w", pady=(10, 0)
         )
-
-        tb.Label(form_frame, text="Archivo de salida:").grid(row=4, column=0, sticky="w", pady=6)
-
-        self.entry_output_name = tb.Entry(form_frame)
-        self.entry_output_name.grid(row=4, column=1, columnspan=2, sticky="ew", pady=6)
+        self.entry_output_name = tb.Entry(c3)
+        self.entry_output_name.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(4, 0))
         ToolTip(
             self.entry_output_name,
-            "El sistema propone un nombre automático según la especialidad, archivo cargado y médico. "
-            "Puedes cambiarlo manualmente antes de procesar.",
+            "El sistema propone un nombre según la especialidad y el archivo cargado. "
+            "Puedes cambiarlo antes de liquidar.",
+            lambda: self.colores,
         )
 
-        self.lbl_output_hint = tb.Label(
-            form_frame,
-            text=(
-                "El sistema sugiere automáticamente el nombre del archivo de salida según la especialidad, "
-                "el archivo cargado y, si aplica, el médico seleccionado. Puedes modificarlo manualmente antes de procesar."
-            ),
-            font=("Segoe UI", 9),
-            foreground=self.colors["text_muted"],
-            wraplength=900,
-            justify="left",
+        # Acciones
+        acciones = tb.Frame(marco)
+        acciones.grid(row=4, column=0, sticky="ew", pady=(8, 2))
+        acciones.columnconfigure((0, 1, 2, 3, 4), weight=1, uniform="acciones")
+
+        self.btn_procesar = tb.Button(acciones, text="Liquidar", style="Primario.TButton", command=self._procesar)
+        self.btn_procesar.grid(row=0, column=0, sticky="ew", padx=(0, 6))
+        ToolTip(
+            self.btn_procesar,
+            "Ejecuta la liquidación completa y genera el Excel con las hojas de salida.",
+            lambda: self.colores,
         )
-        self.lbl_output_hint.grid(row=5, column=0, columnspan=3, sticky="w", pady=(4, 10))
 
-        tb.Label(form_frame, text="Progreso:").grid(row=6, column=0, sticky="w", pady=(15, 6))
+        self.btn_limpiar = tb.Button(acciones, text="Limpiar", style="Suave.TButton", command=self.controller.limpiar)
+        self.btn_limpiar.grid(row=0, column=1, sticky="ew", padx=6)
+        ToolTip(
+            self.btn_limpiar,
+            "Limpia el formulario, el resumen y la bitácora para empezar de nuevo.",
+            lambda: self.colores,
+        )
 
-        progress_container = tb.Frame(form_frame)
-        progress_container.grid(row=6, column=1, columnspan=2, sticky="ew", pady=(15, 6))
+        self.btn_abrir_resultado = tb.Button(
+            acciones,
+            text="Abrir último archivo",
+            style="Suave.TButton",
+            command=self.controller.abrir_ultimo_archivo,
+        )
+        self.btn_abrir_resultado.grid(row=0, column=2, sticky="ew", padx=6)
 
+        self.btn_abrir_carpeta = tb.Button(
+            acciones,
+            text="Abrir carpeta",
+            style="Suave.TButton",
+            command=self.controller.abrir_carpeta_salida,
+        )
+        self.btn_abrir_carpeta.grid(row=0, column=3, sticky="ew", padx=6)
+
+        btn_copiar = tb.Button(acciones, text="Copiar bitácora", style="Suave.TButton", command=self.copiar_bitacora)
+        btn_copiar.grid(row=0, column=4, sticky="ew", padx=(6, 0))
+        ToolTip(btn_copiar, "Copia toda la bitácora al portapapeles.", lambda: self.colores)
+
+        # Progreso y resumen
+        progreso = tb.Frame(marco)
+        progreso.grid(row=5, column=0, sticky="ew", pady=(6, 0))
+        progreso.columnconfigure(0, weight=1)
         self.progress = tb.Progressbar(
-            progress_container,
+            progreso,
             orient=HORIZONTAL,
             mode="determinate",
             maximum=100,
             bootstyle="info-striped",
         )
-        self.progress.pack(fill=X)
+        self.progress.grid(row=0, column=0, sticky="ew")
+        self.lbl_progress_text = tb.Label(progreso, text="0% - En espera", style="Suave.TLabel")
+        self.lbl_progress_text.grid(row=1, column=0, sticky="w", pady=(4, 0))
+        self.lbl_resumen = tb.Label(progreso, text="", style="Suave.TLabel")
+        self.lbl_resumen.grid(row=1, column=1, sticky="e", pady=(4, 0))
+        self._actualizar_resumen()
 
-        self.lbl_progress_text = tb.Label(
-            progress_container,
-            text="0% - En espera",
-            font=("Segoe UI", 9),
-            foreground=self.colors["primary_dark"],
-        )
-        self.lbl_progress_text.pack(anchor="w", pady=(4, 0))
-
-        buttons_frame = tb.Frame(form_frame)
-        buttons_frame.grid(row=7, column=0, columnspan=3, sticky="ew", pady=18)
-
-        buttons_frame.columnconfigure((0, 1, 2), weight=1)
-
-        self.btn_procesar = tb.Button(
-            buttons_frame,
-            text="Procesar archivo y generar liquidación",
-            style="BluePrimary.TButton",
-            command=self._procesar,
-        )
-        self.btn_procesar.grid(row=0, column=0, sticky="ew", padx=(0, 8))
-        ToolTip(
-            self.btn_procesar,
-            "Ejecuta el procesamiento completo del archivo y genera el Excel final con las hojas de salida.",
-        )
-
-        self.btn_limpiar = tb.Button(
-            buttons_frame,
-            text="Limpiar formulario",
-            style="BlueSoft.TButton",
-            command=self.controller.limpiar,
-        )
-        self.btn_limpiar.grid(row=0, column=1, sticky="ew", padx=8)
-        ToolTip(
-            self.btn_limpiar,
-            "Limpia los campos del formulario, las métricas visibles y reinicia el estado del módulo.",
-        )
-
-        self.btn_abrir_resultado = tb.Button(
-            buttons_frame,
-            text="Abrir último archivo generado",
-            style="BlueSoft.TButton",
-            command=self.controller.abrir_ultimo_archivo,
-        )
-        self.btn_abrir_resultado.grid(row=0, column=2, sticky="ew", padx=(8, 0))
-        ToolTip(
-            self.btn_abrir_resultado,
-            "Abre el último archivo Excel generado por el sistema.",
-        )
-
-        form_frame.columnconfigure(1, weight=1)
-
-        # =============================
-        # PANEL DERECHO CON SCROLL
-        # =============================
-        side_container = tb.Labelframe(
-            main_frame,
-            text="Acciones y soporte",
-            padding=0,
-            style="SoftPanel.TLabelframe",
-        )
-        side_container.grid(row=0, column=1, sticky="nsew")
-
-        canvas = Canvas(
-            side_container,
-            background=self.colors["panel_bg"],
-            highlightthickness=0,
-            borderwidth=0,
-        )
-        canvas.pack(side=LEFT, fill=BOTH, expand=YES)
-
-        scrollbar = tb.Scrollbar(side_container, orient=VERTICAL, command=canvas.yview)
-        scrollbar.pack(side=RIGHT, fill=Y)
-
-        canvas.configure(yscrollcommand=scrollbar.set)
-
-        side_frame = tb.Frame(canvas, padding=10)
-        canvas_window = canvas.create_window((0, 0), window=side_frame, anchor="nw")
-
-        def _on_frame_configure(_event=None):
-            canvas.configure(scrollregion=canvas.bbox("all"))
-
-        def _on_canvas_configure(event):
-            canvas.itemconfig(canvas_window, width=event.width)
-
-        side_frame.bind("<Configure>", _on_frame_configure)
-        canvas.bind("<Configure>", _on_canvas_configure)
-
-        lbl_soporte = tb.Label(
-            side_frame,
-            text="Soporte y consulta",
-            font=("Segoe UI", 10, "bold"),
-            foreground=self.colors["text_dark"],
-        )
-        lbl_soporte.pack(anchor="w", pady=(0, 6))
-
-        btn_ayuda = tb.Button(
-            side_frame,
-            text="Ayuda rápida (¿Cómo usar el sistema?)",
-            style="BlueSoft.TButton",
-            command=self.controller.mostrar_ayuda,
-        )
-        btn_ayuda.pack(fill=X, pady=4)
-        ToolTip(
-            btn_ayuda,
-            "Muestra una guía rápida con los pasos básicos para usar el módulo correctamente.",
-        )
-
-        btn_manual = tb.Button(
-            side_frame,
-            text="Manual de usuario (PDF)",
-            style="BlueSoft.TButton",
-            command=self.controller.mostrar_manual,
-        )
-        btn_manual.pack(fill=X, pady=4)
-        ToolTip(
-            btn_manual,
-            "Abre el manual completo del sistema en formato PDF.",
-        )
-
-        btn_acerca = tb.Button(
-            side_frame,
-            text="Acerca del sistema",
-            style="BlueSoft.TButton",
-            command=self.controller.mostrar_acerca_de,
-        )
-        btn_acerca.pack(fill=X, pady=4)
-        ToolTip(
-            btn_acerca,
-            "Muestra información general del aplicativo, su versión y propósito funcional.",
-        )
-
-        sep1 = tb.Separator(side_frame)
-        sep1.pack(fill=X, pady=8)
-
-        lbl_validacion = tb.Label(
-            side_frame,
-            text="Validaciones",
-            font=("Segoe UI", 10, "bold"),
-            foreground=self.colors["text_dark"],
-        )
-        lbl_validacion.pack(anchor="w", pady=(0, 6))
-
-        btn_validar_archivo = tb.Button(
-            side_frame,
-            text="Validar estructura del archivo",
-            style="BluePrimary.TButton",
-            command=self.controller.validar_archivo,
-        )
-        btn_validar_archivo.pack(fill=X, pady=4)
-        ToolTip(
-            btn_validar_archivo,
-            "Verifica que el archivo Excel tenga las hojas obligatorias y una estructura válida para la especialidad.",
-        )
-
-        btn_validar_especialidad = tb.Button(
-            side_frame,
-            text="Validar reglas de la especialidad",
-            style="BlueSoft.TButton",
-            command=self.controller.validar_especialidad,
-        )
-        btn_validar_especialidad.pack(fill=X, pady=4)
-        ToolTip(
-            btn_validar_especialidad,
-            "Muestra las hojas requeridas y condiciones específicas que debe cumplir la especialidad seleccionada.",
-        )
-
-        btn_diagnostico = tb.Button(
-            side_frame,
-            text="Diagnóstico del archivo",
-            style="BlueSoft.TButton",
-            command=lambda: self._run_controller_action(
-                "diagnosticar_archivo",
-                "Esta funcionalidad mostrará inconsistencias del archivo cuando esté conectada en el controlador.",
-            ),
-        )
-        btn_diagnostico.pack(fill=X, pady=4)
-        ToolTip(
-            btn_diagnostico,
-            "Analiza el archivo cargado y reporta inconsistencias, columnas faltantes o posibles errores de estructura.",
-        )
-
-        sep2 = tb.Separator(side_frame)
-        sep2.pack(fill=X, pady=8)
-
-        lbl_resultados = tb.Label(
-            side_frame,
-            text="Resultados y control",
-            font=("Segoe UI", 10, "bold"),
-            foreground=self.colors["text_dark"],
-        )
-        lbl_resultados.pack(anchor="w", pady=(0, 6))
-
-        btn_abrir_carpeta = tb.Button(
-            side_frame,
-            text="Abrir carpeta de resultados",
-            style="BlueSoft.TButton",
-            command=self.controller.abrir_carpeta_salida,
-        )
-        btn_abrir_carpeta.pack(fill=X, pady=4)
-        ToolTip(
-            btn_abrir_carpeta,
-            "Abre la carpeta donde fue configurada la salida de archivos del sistema.",
-        )
-
-        btn_historial = tb.Button(
-            side_frame,
-            text="Historial de ejecuciones",
-            style="BlueSoft.TButton",
-            command=lambda: self._run_controller_action(
-                "ver_historial",
-                "Esta funcionalidad mostrará el historial cuando esté conectada en el controlador.",
-            ),
-        )
-        btn_historial.pack(fill=X, pady=4)
-        ToolTip(
-            btn_historial,
-            "Muestra el historial de archivos procesados, especialidades y fechas de ejecución.",
-        )
-
-        sep3 = tb.Separator(side_frame)
-        sep3.pack(fill=X, pady=8)
-
-        lbl_herramientas = tb.Label(
-            side_frame,
-            text="Herramientas adicionales",
-            font=("Segoe UI", 10, "bold"),
-            foreground=self.colors["text_dark"],
-        )
-        lbl_herramientas.pack(anchor="w", pady=(0, 6))
-
-        btn_inconsistencias = tb.Button(
-            side_frame,
-            text="Ver inconsistencias detectadas",
-            style="WarningSoft.TButton",
-            command=lambda: self._run_controller_action(
-                "ver_inconsistencias",
-                "Esta funcionalidad mostrará inconsistencias detectadas cuando esté conectada en el controlador.",
-            ),
-        )
-        btn_inconsistencias.pack(fill=X, pady=4)
-        ToolTip(
-            btn_inconsistencias,
-            "Muestra errores e inconsistencias detectadas como anulados, duplicados o registros sin nombre.",
-        )
-
-        btn_simular = tb.Button(
-            side_frame,
-            text="Simular procesamiento",
-            style="BlueSoft.TButton",
-            command=lambda: self._run_controller_action(
-                "simular_procesamiento",
-                "Esta funcionalidad ejecutará una simulación cuando esté conectada en el controlador.",
-            ),
-        )
-        btn_simular.pack(fill=X, pady=4)
-        ToolTip(
-            btn_simular,
-            "Ejecuta una simulación del proceso sin generar archivo definitivo.",
-        )
-
-        btn_copiar_bitacora = tb.Button(
-            side_frame,
-            text="Copiar bitácora",
-            style="BlueSoft.TButton",
-            command=self.copiar_bitacora,
-        )
-        btn_copiar_bitacora.pack(fill=X, pady=4)
-        ToolTip(
-            btn_copiar_bitacora,
-            "Copia el contenido completo de la bitácora al portapapeles.",
-        )
-
-        btn_config = tb.Button(
-            side_frame,
-            text="Configuración del sistema",
-            style="BlueSoft.TButton",
-            command=lambda: self._run_controller_action(
-                "abrir_configuracion",
-                "Esta funcionalidad abrirá la configuración cuando esté conectada en el controlador.",
-            ),
-        )
-        btn_config.pack(fill=X, pady=4)
-        ToolTip(
-            btn_config,
-            "Permite configurar rutas por defecto, nombres automáticos u opciones avanzadas del sistema.",
-        )
-
-        def _on_mousewheel(event):
-            try:
-                canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
-            except Exception:
-                pass
-
-        canvas.bind_all("<MouseWheel>", _on_mousewheel)
-
-    # =============================
-    # BITÁCORA
-    # =============================
-    def _crear_bitacora(self) -> None:
-        log_frame = tb.Labelframe(
-            self.container,
-            text="Bitácora del sistema",
-            padding=10,
-            style="SoftPanel.TLabelframe",
-        )
-        log_frame.pack(fill=BOTH, expand=YES, pady=(10, 0))
-
+        # Bitácora (siempre visible, ocupa el espacio que sobra)
+        marco.rowconfigure(6, weight=1)
+        bitacora = tb.Labelframe(marco, text="Bitácora del sistema", padding=6)
+        bitacora.grid(row=6, column=0, sticky="nsew", pady=(8, 0))
+        bitacora.columnconfigure(0, weight=1)
+        bitacora.rowconfigure(0, weight=1)
         self.txt_log = ScrolledText(
-            log_frame,
-            height=12,
+            bitacora,
+            height=4,
             wrap="word",
             font=("Consolas", 10),
-            background=self.colors["log_bg"],
-            foreground="#0B1F33",
-            insertbackground="#0B1F33",
             relief="solid",
             borderwidth=1,
         )
-        self.txt_log.pack(fill=BOTH, expand=YES)
-
+        self.txt_log.grid(row=0, column=0, sticky="nsew")
         self.txt_log.config(state="disabled")
-        self.log("Sistema iniciado correctamente.", "ok")
+        return pagina
 
     # =============================
-    # FOOTER
+    # PÁGINA: TARIFAS
+    # =============================
+    def _crear_pagina_tarifas(self) -> PaginaScroll:
+        pagina = PaginaScroll(self.zona)
+        marco = pagina.interior
+        marco.columnconfigure(0, weight=1)
+        tb.Label(marco, text="Tarifas", style="Titulo.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 10))
+        aviso = tb.Label(
+            marco,
+            text=(
+                "Aquí se podrán consultar y cambiar las tarifas y los valores fijos de cada especialidad. "
+                "Esta pantalla se activa en los siguientes pasos de esta fase.\n\n"
+                "Mientras tanto, las liquidaciones siguen usando las tarifas ya guardadas en el programa."
+            ),
+            style="Info.TLabel",
+            justify="left",
+        )
+        aviso.grid(row=1, column=0, sticky="ew")
+        self._ajustar_texto(aviso, marco)
+        return pagina
+
+    # =============================
+    # PÁGINA: HISTORIAL
+    # =============================
+    def _crear_pagina_historial(self) -> tb.Frame:
+        pagina = tb.Frame(self.zona, padding=(18, 14))
+        pagina.columnconfigure(0, weight=1)
+        pagina.rowconfigure(2, weight=1)
+        tb.Label(pagina, text="Historial", style="Titulo.TLabel").grid(row=0, column=0, sticky="w")
+        tb.Label(
+            pagina,
+            text="Liquidaciones hechas desde que se abrió el programa. El historial completo, con filtros y totales, llega en un paso posterior.",
+            style="Suave.TLabel",
+        ).grid(row=1, column=0, sticky="w", pady=(2, 10))
+
+        columnas = ("fecha", "especialidad", "registros", "no_fact", "estado")
+        self.tabla_historial = tb.Treeview(pagina, columns=columnas, show="headings", height=10)
+        for clave, titulo, ancho, ancla in (
+            ("fecha", "Fecha", 170, "w"),
+            ("especialidad", "Especialidad", 220, "w"),
+            ("registros", "Registros", 110, "center"),
+            ("no_fact", "No facturables", 130, "center"),
+            ("estado", "Estado", 110, "center"),
+        ):
+            self.tabla_historial.heading(clave, text=titulo, anchor=ancla)
+            self.tabla_historial.column(clave, width=ancho, minwidth=80, anchor=ancla, stretch=True)
+        self.tabla_historial.grid(row=2, column=0, sticky="nsew")
+        barra = tb.Scrollbar(pagina, orient=VERTICAL, command=self.tabla_historial.yview)
+        barra.grid(row=2, column=1, sticky="ns")
+        self.tabla_historial.configure(yscrollcommand=barra.set)
+
+        pie = tb.Frame(pagina)
+        pie.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+        self.btn_abrir_historial = tb.Button(
+            pie,
+            text="Abrir archivo seleccionado",
+            style="Suave.TButton",
+            command=self._abrir_archivo_historial,
+        )
+        self.btn_abrir_historial.pack(side=LEFT)
+        self._filas_historial: dict[str, dict] = {}
+        return pagina
+
+    def refrescar_historial(self) -> None:
+        self.tabla_historial.delete(*self.tabla_historial.get_children())
+        self._filas_historial = {}
+        for indice, item in enumerate(reversed(self.controller.historial_procesos)):
+            identificador = str(indice)
+            self._filas_historial[identificador] = item
+            self.tabla_historial.insert(
+                "",
+                END,
+                iid=identificador,
+                values=(
+                    item.get("timestamp", ""),
+                    item.get("specialty", ""),
+                    item.get("registros", ""),
+                    item.get("no_facturables", ""),
+                    "Correcto" if item.get("success") else "Error",
+                ),
+            )
+
+    def _abrir_archivo_historial(self) -> None:
+        seleccion = self.tabla_historial.selection()
+        if not seleccion:
+            self.mostrar_info("Historial", "Elige una fila de la tabla para abrir su archivo.")
+            return
+        item = self._filas_historial.get(seleccion[0], {})
+        self.controller.abrir_archivo(item.get("output_file", ""))
+
+    # =============================
+    # PÁGINA: AYUDA
+    # =============================
+    def _crear_pagina_ayuda(self) -> tb.Frame:
+        pagina = tb.Frame(self.zona, padding=(18, 14))
+        pagina.columnconfigure(0, weight=1)
+        pagina.rowconfigure(1, weight=1)
+        tb.Label(pagina, text="Ayuda", style="Titulo.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 10))
+
+        self.txt_ayuda = Text(pagina, wrap="word", font=("Segoe UI", 10), relief="solid", borderwidth=1, padx=12, pady=10)
+        self.txt_ayuda.grid(row=1, column=0, sticky="nsew")
+        barra = tb.Scrollbar(pagina, orient=VERTICAL, command=self.txt_ayuda.yview)
+        barra.grid(row=1, column=1, sticky="ns")
+        self.txt_ayuda.configure(yscrollcommand=barra.set)
+        self.txt_ayuda.insert("1.0", GUIA_RAPIDA)
+        self.txt_ayuda.config(state="disabled")
+
+        pie = tb.Frame(pagina)
+        pie.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+        tb.Button(pie, text="Manual de usuario (PDF)", style="Suave.TButton", command=self.controller.mostrar_manual).pack(side=LEFT)
+        tb.Button(pie, text="Acerca del sistema", style="Suave.TButton", command=self.controller.mostrar_acerca_de).pack(side=LEFT, padx=8)
+        return pagina
+
+    # =============================
+    # FOOTER Y BARRA DE ESTADO
     # =============================
     def _crear_footer(self) -> None:
         footer = tb.Label(
             self.root,
             text="Derechos de autor: MIGUEL ANGEL MADARIAGA CANTOR. 2026 VERSION 1",
             anchor="center",
-            style="Footer.TLabel",
+            style="Pie.TLabel",
             padding=(5, 3),
         )
         footer.pack(side=BOTTOM, fill=X)
 
-    # =============================
-    # STATUS BAR
-    # =============================
     def _crear_status_bar(self) -> None:
         self.status_var = tb.StringVar(value="Sistema listo.")
         status = tb.Label(
             self.root,
             textvariable=self.status_var,
             anchor="w",
-            bootstyle="light",
+            style="Barra.TLabel",
             padding=(10, 5),
         )
         status.pack(fill=X, side=BOTTOM)
@@ -783,9 +763,24 @@ class MainWindow:
         self.btn_procesar.config(state=estado)
         self.btn_limpiar.config(state=estado)
 
+    def set_revision(self, tipo: str, texto: str) -> None:
+        """Muestra bajo el archivo el resultado de la revisión automática (tipo: ok, warn, error o info)."""
+        estilos = {
+            "ok": "Ok.TLabel",
+            "warn": "Aviso.TLabel",
+            "error": "Error.TLabel",
+            "info": "Info.TLabel",
+        }
+        self.lbl_revision.config(
+            text=texto or TEXTO_REVISION_INICIAL,
+            style=estilos.get(tipo, "Info.TLabel") if texto else "Info.TLabel",
+        )
+
     def _centrar_sobre_ventana(self, ventana, ancho: int, alto: int) -> None:
         """Centra `ventana` sobre la ventana principal (sin salirse de la pantalla)."""
         self.root.update_idletasks()
+        ancho = min(ancho, self.root.winfo_screenwidth() - 40)
+        alto = min(alto, self.root.winfo_screenheight() - 80)
         x = self.root.winfo_rootx() + (self.root.winfo_width() - ancho) // 2
         y = self.root.winfo_rooty() + (self.root.winfo_height() - alto) // 2
         x = max(0, min(x, self.root.winfo_screenwidth() - ancho))
@@ -794,6 +789,7 @@ class MainWindow:
 
     def mostrar_error_detallado(self, paso: str, causa: str, detalle: str, log_file: str) -> None:
         """Ventana de error con Paso, Causa, Detalle y la ruta del registro técnico."""
+        c = self.colores
         ventana = tb.Toplevel(self.root)
         ventana.title("Error en el procesamiento")
         ventana.transient(self.root)
@@ -808,7 +804,14 @@ class MainWindow:
             font=("Segoe UI", 12, "bold"),
         ).pack(anchor="w", pady=(0, 8))
 
-        texto = Text(marco, wrap="word", height=14)
+        texto = Text(
+            marco,
+            wrap="word",
+            height=14,
+            background=c["panel"],
+            foreground=c["texto"],
+            insertbackground=c["texto"],
+        )
         texto.pack(fill=BOTH, expand=YES)
         lineas = []
         if paso:
@@ -834,25 +837,36 @@ class MainWindow:
             if carpeta.exists():
                 self.controller._abrir_ruta(str(carpeta))
 
-        tb.Button(botones, text="Copiar detalle", command=copiar).pack(side=LEFT)
+        tb.Button(botones, text="Copiar detalle", style="Suave.TButton", command=copiar).pack(side=LEFT)
         if log_file:
-            tb.Button(botones, text="Abrir carpeta del registro", command=abrir_registro).pack(
+            tb.Button(botones, text="Abrir carpeta del registro", style="Suave.TButton", command=abrir_registro).pack(
                 side=LEFT, padx=8
             )
-        tb.Button(botones, text="Cerrar", command=ventana.destroy).pack(side=RIGHT)
+        tb.Button(botones, text="Cerrar", style="Primario.TButton", command=ventana.destroy).pack(side=RIGHT)
 
     def set_estado(self, texto: str) -> None:
-        self.metric_estado.config(text=texto)
+        self.lbl_estado.config(text=f"Estado: {texto}")
         self.status_var.set(texto)
 
+    def _actualizar_resumen(self) -> None:
+        self.lbl_resumen.config(
+            text=(
+                f"{self._especialidad_resumen} · Registros: {self._registros_resumen} · "
+                f"No facturables: {self._no_fact_resumen}"
+            )
+        )
+
     def set_especialidad_metric(self, texto: str) -> None:
-        self.metric_especialidad.config(text=texto or "—")
+        self._especialidad_resumen = texto or "—"
+        self._actualizar_resumen()
 
     def set_registros_metric(self, valor: int | str) -> None:
-        self.metric_registros.config(text=str(valor))
+        self._registros_resumen = valor
+        self._actualizar_resumen()
 
     def set_no_fact_metric(self, valor: int | str) -> None:
-        self.metric_no_fact.config(text=str(valor))
+        self._no_fact_resumen = valor
+        self._actualizar_resumen()
 
     def set_progreso(self, valor: int, texto: str) -> None:
         valor = max(0, min(100, int(valor)))
@@ -874,7 +888,7 @@ class MainWindow:
         linea = f"[{timestamp}] {prefijo} {mensaje}\n"
 
         self.txt_log.config(state="normal")
-        self.txt_log.insert(END, linea)
+        self.txt_log.insert(END, linea, tipo if tipo in ("ok", "warn", "error") else ())
         self.txt_log.see(END)
         self.txt_log.config(state="disabled")
 
@@ -893,13 +907,6 @@ class MainWindow:
         self.root.clipboard_append(contenido)
         self.root.update()
         self.mostrar_info("Bitácora copiada", "La bitácora del sistema fue copiada al portapapeles.")
-
-    def _run_controller_action(self, method_name: str, fallback_message: str) -> None:
-        method = getattr(self.controller, method_name, None)
-        if callable(method):
-            method()
-            return
-        self.mostrar_info("Funcionalidad en preparación", fallback_message)
 
     def mostrar_error(self, mensaje: str) -> None:
         messagebox.showerror("Error", mensaje)

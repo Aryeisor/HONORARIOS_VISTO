@@ -13,8 +13,11 @@ from honorarios_app.config.constants import (
     WINDOW_HEIGHT,
     WINDOW_WIDTH,
 )
+from honorarios_app.config.preferencias import cargar_preferencias
 from honorarios_app.config.settings import load_settings
 from honorarios_app.ui.main_window import MainWindow
+from honorarios_app.ui.paleta import tema_de_modo
+from honorarios_app.ui.pantalla import calcular_geometria
 
 
 def resource_path(relative_path: str) -> str:
@@ -33,14 +36,24 @@ def main() -> None:
     try:
         settings = load_settings()
 
-        theme = settings.get("theme", DEFAULT_THEME)
+        # El tema sale del modo (claro u oscuro) que la persona eligió la última vez.
+        modo = cargar_preferencias().get("modo", "claro")
+        theme = tema_de_modo(modo, settings.get("theme", DEFAULT_THEME))
         window_width = settings.get("window_width", WINDOW_WIDTH)
         window_height = settings.get("window_height", WINDOW_HEIGHT)
 
         app = tb.Window(themename=theme)
         app.title(APP_TITLE)
-        app.geometry(f"{window_width}x{window_height}")
-        app.minsize(1100, 700)
+
+        # Tamaño según la pantalla: en un portátil se reduce para que quepa completa.
+        geometria = calcular_geometria(
+            app.winfo_screenwidth(),
+            app.winfo_screenheight(),
+            window_width,
+            window_height,
+        )
+        app.geometry(geometria.cadena())
+        app.minsize(geometria.min_ancho, geometria.min_alto)
 
         try:
             icon_path = resource_path("honorarios_app/resources/icono_visto.ico")
