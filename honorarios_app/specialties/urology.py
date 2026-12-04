@@ -19,6 +19,7 @@ class UrologyVistos(BaseVistos):
     SHEET_ANULADOS = "ANULADOS"
     SHEET_PRE_UROLOGY = "PRE UROLOGY"
     SHEET_TARIFARIO = "UROLOGY CENTER TARIFARIO"
+    NOMBRE_TARIFAS = "Urology"
     SHEET_HOSVI = "HOSVIREPORT"
     SHEET_COMPROBANTE = "COMPROBANTE"
     SHEET_CIRUGIA = "CIRUGIA"
@@ -87,7 +88,10 @@ class UrologyVistos(BaseVistos):
 
         self.tarifario_proc_map: Dict[str, float] = {}
         self.tarifario_coosalud_map: Dict[str, float] = {}   # NUEVA REGLA COOSALUD
-        self.tarifario_equipo_map: Dict[str, float] = {}
+        self.tarifario_equipo_map: Dict[str, float] = {}  # ya no se pagan equipos: queda vacío
+        # Lo que trae el Excel (respaldo); la liquidación usa la base de tarifas.
+        self.tarifario_hoja_normal: Dict[str, Dict[str, object]] = {}
+        self.tarifario_hoja_coosalud: Dict[str, Dict[str, object]] = {}
 
         self.wb = None
 
@@ -99,6 +103,7 @@ class UrologyVistos(BaseVistos):
         self.process_duplicados()
         self.build_sheet2()
         self._infer_period_from_pre_urology()
+        self._cargar_tarifario()
         self.parse_relacion_medico()
         self.build_pre()
         self.build_pendientes()
@@ -127,7 +132,6 @@ class UrologyVistos(BaseVistos):
         self.sheet_hosvi_name = upper_map.get(self.SHEET_HOSVI.upper())
 
         required_other = {
-            "UROLOGY CENTER TARIFARIO": self.sheet_tarifario_name,
             "HOSVIREPORT": self.sheet_hosvi_name,
             "CIRUGIA": upper_map.get(self.SHEET_CIRUGIA.upper()),
             "INTERCONSULTA": upper_map.get(self.SHEET_INTERCONSULTA.upper()),
@@ -161,8 +165,9 @@ class UrologyVistos(BaseVistos):
         self.df_main["_source_row_id"] = range(len(self.df_main))
         self.colmap_main = self._resolve_main_columns(self.df_main.columns.tolist())
 
-        self.df_tarifario = pd.read_excel(self.input_path, sheet_name=self.sheet_tarifario_name, header=None)
-        self._parse_tarifario()
+        if self.sheet_tarifario_name:
+            self.df_tarifario = pd.read_excel(self.input_path, sheet_name=self.sheet_tarifario_name, header=None)
+            self.tarifario_hoja_normal, self.tarifario_hoja_coosalud = self._leer_tarifario_hoja()
 
         self.df_hosvi = pd.read_excel(self.input_path, sheet_name=self.sheet_hosvi_name, header=0)
         self.df_hosvi.columns = [self._clean_col_name(c) for c in self.df_hosvi.columns]
@@ -232,142 +237,57 @@ class UrologyVistos(BaseVistos):
                     return original
         return None
 
-    def _parse_tarifario(self):
+    def _leer_tarifario_hoja(self):
+        """Lee las dos tablas del tarifario del Excel (ya no es obligatoria: sirve de respaldo).
 
-        proc_map: Dict[str,float] = {}
-        coosalud_map: Dict[str,float] = {}
+        Devuelve (normal, coosalud), cada una como {código: {"descripcion", "valor"}}.
+        """
+        normal: Dict[str, Dict[str, object]] = {}
+        coosalud: Dict[str, Dict[str, object]] = {}
 
-        raw = self.df_tarifario.copy()
+        for _, row in self.df_tarifario.copy().iterrows():
+            # TARIFARIO NORMAL (columnas E, G, H)
+            code = self._normalize_code(row.iloc[4] if len(row) > 4 else None)
+            valor = self._to_number(row.iloc[7] if len(row) > 7 else None)
+            if code and valor > 0:
+                nombre = self._normalize_name(row.iloc[6] if len(row) > 6 else None)
+                normal[code] = {"descripcion": nombre, "valor": valor}
 
-        for _, row in raw.iterrows():
+            # NUEVA REGLA COOSALUD: tabla derecha "NUEVA CONTRAOFERTA PARA UROLOGY CENTER"
+            code_c = self._normalize_code(row.iloc[9] if len(row) > 9 else None)
+            valor_c = self._to_number(row.iloc[11] if len(row) > 11 else None)
+            if code_c and valor_c > 0:
+                nombre_c = self._normalize_name(row.iloc[10] if len(row) > 10 else None)
+                coosalud[code_c] = {"descripcion": nombre_c, "valor": valor_c}
 
-            # ==================================================
-            # TARIFARIO NORMAL
-            # ==================================================
+        return normal, coosalud
 
-            code = self._normalize_code(
-                row.iloc[4] if len(row)>4 else None
-            )
+    def _cargar_tarifario(self):
+        """Arma los tarifarios de la ejecución desde la base de tarifas."""
+        from honorarios_app.core.tarifas import TARIFARIO_COOSALUD, TARIFARIO_NORMAL
 
-            proc_val = self._to_number(
-                row.iloc[7] if len(row)>7 else None
-            )
+        normal = self._tarifario_desde_base(
+            self.tarifario_hoja_normal, TARIFARIO_NORMAL, self.SHEET_TARIFARIO
+        )
+        coosalud = self._tarifario_desde_base(
+            self.tarifario_hoja_coosalud, TARIFARIO_COOSALUD, self.SHEET_TARIFARIO, obligatorio=False
+        )
+        self.tarifario_proc_map = {c: float(d["valor"]) for c, d in normal.items()}
+        self.tarifario_coosalud_map = {c: float(d["valor"]) for c, d in coosalud.items()}
 
-            if code and proc_val > 0:
-                proc_map[code] = proc_val
+    def leer_tarifario_excel(self):
+        """Filas de tarifa del Excel de entrada (normal y Coosalud), listas para importar."""
+        from honorarios_app.core.tarifas import TARIFARIO_COOSALUD, TARIFARIO_NORMAL
 
-
-            # ==================================================
-            # NUEVA REGLA COOSALUD
-            # TABLA DERECHA:
-            # NUEVA CONTRAOFERTA PARA UROLOGY CENTER
-            # ==================================================
-
-            coosalud_code = self._normalize_code(
-                row.iloc[9] if len(row)>9 else None
-            )
-
-            coosalud_value = self._to_number(
-                row.iloc[11] if len(row)>11 else None
-            )
-
-            if coosalud_code and coosalud_value > 0:
-                coosalud_map[coosalud_code] = coosalud_value
-
-
-        equipo_map = self._parse_equipos_tarifario(raw)
-
-        self.tarifario_proc_map = proc_map
-        self.tarifario_coosalud_map = coosalud_map
-        self.tarifario_equipo_map = equipo_map
-
-    def _parse_equipos_tarifario(self, raw: pd.DataFrame) -> Dict[str, float]:
-        """Lee dinámicamente la tabla EQUIPOS del tarifario."""
-        equipo_map: Dict[str, float] = {}
-        if raw is None or raw.empty:
-            return equipo_map
-
-        markers = []
-        for row_idx in range(len(raw)):
-            for col_idx, value in enumerate(raw.iloc[row_idx].tolist()):
-                if self._normalize_name(value) == "EQUIPOS":
-                    markers.append((row_idx, col_idx))
-
-        for marker_row, marker_col in markers:
-            name_col = marker_col
-            value_col = None
-            header_end = marker_row
-
-            for row_idx in range(marker_row, min(marker_row + 4, len(raw))):
-                for col_idx in range(marker_col, min(marker_col + 6, raw.shape[1])):
-                    header = self._normalize_name(raw.iat[row_idx, col_idx])
-                    if header in {"EQUIPO", "NOMBRE EQUIPO", "DESCRIPCION EQUIPO"}:
-                        name_col = col_idx
-                        header_end = max(header_end, row_idx)
-                    if header in {"VALOR", "TARIFA", "VALOR EQUIPO"}:
-                        value_col = col_idx
-                        header_end = max(header_end, row_idx)
-
-            if value_col is None:
-                candidates = []
-                for col_idx in range(marker_col + 1, min(marker_col + 6, raw.shape[1])):
-                    count = sum(
-                        self._to_number(raw.iat[row_idx, col_idx]) > 0
-                        for row_idx in range(marker_row + 1, min(marker_row + 25, len(raw)))
-                    )
-                    if count:
-                        candidates.append((count, -col_idx, col_idx))
-                if candidates:
-                    value_col = max(candidates)[2]
-
-            if value_col is None:
-                continue
-
-            empty_streak = 0
-            found_data = False
-            for row_idx in range(header_end + 1, len(raw)):
-                raw_name = raw.iat[row_idx, name_col]
-                name = self._normalize_equipo_nombre(raw_name)
-                value = self._to_number(raw.iat[row_idx, value_col])
-
-                if not name or value <= 0:
-                    for candidate_col in range(marker_col, min(marker_col + 4, raw.shape[1])):
-                        candidate_name = self._normalize_equipo_nombre(
-                            raw.iat[row_idx, candidate_col]
-                        )
-                        if not candidate_name or candidate_name in {
-                            "EQUIPO", "EQUIPOS", "NOMBRE EQUIPO", "DESCRIPCION"
-                        }:
-                            continue
-
-                        for candidate_value_col in range(
-                            candidate_col + 1,
-                            min(marker_col + 6, raw.shape[1]),
-                        ):
-                            candidate_value = self._to_number(
-                                raw.iat[row_idx, candidate_value_col]
-                            )
-                            if candidate_value > 0:
-                                name = candidate_name
-                                value = candidate_value
-                                break
-                        if name and value > 0:
-                            break
-
-                if not name and value <= 0:
-                    empty_streak += 1
-                    if found_data and empty_streak >= 5:
-                        break
-                    continue
-
-                empty_streak = 0
-                if name in {"EQUIPO", "EQUIPOS", "NOMBRE EQUIPO", "DESCRIPCION"}:
-                    continue
-                if name and value > 0:
-                    equipo_map[name] = value
-                    found_data = True
-
-        return equipo_map
+        self.df_tarifario = pd.read_excel(self.input_path, sheet_name=self.SHEET_TARIFARIO, header=None)
+        normal, coosalud = self._leer_tarifario_hoja()
+        filas = []
+        for tarifario, tabla in ((TARIFARIO_NORMAL, normal), (TARIFARIO_COOSALUD, coosalud)):
+            for codigo, d in tabla.items():
+                filas.append(
+                    {"codigo": codigo, "nombre": d["descripcion"], "valor": d["valor"], "tarifario": tarifario}
+                )
+        return filas
 
     def _normalize_equipo_nombre(self, value) -> str:
         name = self._normalize_name(value)

@@ -166,7 +166,7 @@ class BaseVistos(ABC):
         valor = float(valor)
         return int(valor) if valor.is_integer() else valor
 
-    def _tarifario_desde_base(self, hoja, tarifario="NORMAL", nombre_hoja=""):
+    def _tarifario_desde_base(self, hoja, tarifario="NORMAL", nombre_hoja="", obligatorio=True):
         """Tarifario de procedimientos vigente en el mes liquidado, leído de la base.
 
         `hoja` es lo que trae el Excel de entrada (puede venir vacío: la hoja ya no
@@ -175,6 +175,8 @@ class BaseVistos(ABC):
           hoja, se cargan UNA vez como tarifario inicial (vigente desde el año 2000).
         - Si la base y el archivo difieren, manda la base y se avisa en el log.
         - Si la base no se puede leer, se usa la hoja del archivo; sin hoja, error claro.
+        Con obligatorio=False, un tarifario sin datos en ninguna parte da {} en vez de error
+        (p. ej. la tabla Coosalud de Urology, que puede no existir).
         Devuelve {código: {"descripcion": ..., "valor": ...}}.
         """
         from honorarios_app.core.tarifas_iniciales import FECHA_SEMILLA, VALORES_FIJOS
@@ -186,6 +188,8 @@ class BaseVistos(ABC):
         try:
             almacen = self._obtener_almacen()
             if not almacen.hay_tarifas(esp, tarifario, ajenos):
+                if not hoja and not obligatorio:
+                    return {}
                 if not hoja:
                     raise ValueError(
                         f"No hay tarifario de {esp} en la base de tarifas y el archivo no trae la hoja "
@@ -213,6 +217,8 @@ class BaseVistos(ABC):
             self._log(f"No se pudo leer la base de tarifas ({exc}); se usa la hoja '{nombre_hoja}' del archivo.")
             return {c: {"descripcion": d["descripcion"], "valor": d["valor"]} for c, d in hoja.items()}
 
+        if not valores and not obligatorio:
+            return {}
         if not valores:
             raise ValueError(
                 f"El tarifario de {esp} en la base no tiene valores vigentes para {fecha:%m/%Y}."

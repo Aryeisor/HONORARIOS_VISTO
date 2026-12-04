@@ -180,11 +180,6 @@ _REQUISITOS_HOJAS: dict[str, dict[str, Any]] = {
             },
             {
                 "type": "exact",
-                "label": "UROLOGY CENTER TARIFARIO",
-                "value": "UROLOGY CENTER TARIFARIO",
-            },
-            {
-                "type": "exact",
                 "label": "HOSVIREPORT",
                 "value": "HOSVIREPORT",
             },
@@ -214,10 +209,17 @@ _REQUISITOS_HOJAS: dict[str, dict[str, Any]] = {
                 "value": "TOTAL",
             },
         ],
-        "optional_rules": [],
+        "optional_rules": [
+            {
+                "type": "exact",
+                "label": "UROLOGY CENTER TARIFARIO (tarifario)",
+                "value": "UROLOGY CENTER TARIFARIO",
+            },
+        ],
         "notes": [
             "La hoja principal puede llamarse 'SHEET0', 'SHEET(0)' o 'SHEET(2)'.",
             "Todas las demás hojas listadas son obligatorias para que el procesamiento funcione correctamente.",
+            "La hoja 'UROLOGY CENTER TARIFARIO' ya no es obligatoria: las tarifas se leen de la base local.",
             "Si falta una sola hoja obligatoria, el proceso debe bloquearse.",
         ],
     },
