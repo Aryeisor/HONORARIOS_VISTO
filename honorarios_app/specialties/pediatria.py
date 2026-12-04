@@ -221,15 +221,6 @@ class PediatriaVistos(BaseVistos):
             resolved[key] = col
         return resolved
 
-    def _find_matching_column(self, columns: List[str], aliases: List[str]) -> Optional[str]:
-        normalized = {self._clean_col_name(c).upper(): c for c in columns}
-        for alias in aliases:
-            alias_u = self._clean_col_name(alias).upper()
-            for norm, original in normalized.items():
-                if alias_u == norm or alias_u in norm:
-                    return original
-        return None
-
     def _parse_tarifario(self):
         header_idx = None
         for i in range(min(15, len(self.df_tarifario))):
@@ -1798,16 +1789,6 @@ class PediatriaVistos(BaseVistos):
         if pd.notna(fecha):
             return int(fecha.day)
         return None
-
-    def _clean_col_name(self, value) -> str:
-        txt = self._safe_str(value)
-        txt = re.sub(r"\s+", " ", txt)
-        return txt.strip()
-
-    def _normalize_name(self, value) -> str:
-        txt = self._safe_str(value)
-        txt = re.sub(r"\s+", " ", txt)
-        return txt.strip().upper()
 
     def _normalize_invoice(self, value) -> str:
         txt = self._safe_str(value)

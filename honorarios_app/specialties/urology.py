@@ -187,11 +187,6 @@ class UrologyVistos(BaseVistos):
                 return idx
         return None
 
-    def _clean_col_name(self, value) -> str:
-        txt = self._safe_str(value)
-        txt = re.sub(r"\s+", " ", txt)
-        return txt.strip()
-
     def _resolve_main_columns(self, columns: List[str]) -> Dict[str, str]:
         aliases = {
             "factura": ["NO FAC", "FACTURA"],
@@ -2364,11 +2359,6 @@ class UrologyVistos(BaseVistos):
     # =========================================================
     # HELPERS
     # =========================================================
-
-    def _normalize_name(self, value) -> str:
-        txt = self._safe_str(value).upper().replace("\n", " ").replace("\t", " ")
-        txt = re.sub(r"\s+", " ", txt)
-        return txt.strip()
 
     def _normalize_invoice(self, value) -> str:
         txt = self._safe_str(value)

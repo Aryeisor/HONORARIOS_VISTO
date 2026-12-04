@@ -800,9 +800,8 @@ class NeurocirugiaVistos(BaseVistos):
 
         codigo_col = self.colmap_main["codigo_procedimiento"]
 
-        # CODIGO_CUPS ya viene normalizado (sin ".0" cuando Excel lee el código como número)
         df_inter_sheet2 = self.df_sheet2[
-            self.df_sheet2["CODIGO_CUPS"]
+            self.df_sheet2[codigo_col]
             .astype(str)
             .str.strip()
             .isin([
@@ -1732,19 +1731,6 @@ class NeurocirugiaVistos(BaseVistos):
         columnas.insert(pos, "FECHA ATENCION")
         return columnas
 
-    def _find_matching_column(self, columns, aliases):
-        normalized = {self._clean_col_name(c).upper(): c for c in columns}
-        for alias in aliases:
-            alias_u = self._clean_col_name(alias).upper()
-            for norm, original in normalized.items():
-                if norm == alias_u or alias_u in norm:
-                    return original
-        return None
-
-    def _normalize_name(self, value):
-        txt = self._safe_str(value).upper()
-        return re.sub(r"\s+", " ", txt).strip()
-
     def _normalize_code(self, value):
         txt = self._safe_str(value).replace(".0", "")
         return re.sub(r"\D", "", txt)
@@ -1793,11 +1779,6 @@ class NeurocirugiaVistos(BaseVistos):
         if pd.isna(dt):
             return ""
         return dt.strftime("%d/%m/%Y")
-
-    def _clean_col_name(self, value):
-        if pd.isna(value):
-            return ""
-        return re.sub(r"\s+", " ", str(value)).strip()
 
     def _safe_str(self, value):
         if pd.isna(value):

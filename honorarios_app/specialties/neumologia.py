@@ -8,10 +8,10 @@ import pandas as pd
 
 from openpyxl.styles import Alignment, Font, PatternFill, Border, Side
 
-from honorarios_app.specialties.base_vistos import BaseVistos
+from honorarios_app.specialties.base_relacion_diaria import BaseRelacionDiaria
 
 
-class NeumologiaVistos(BaseVistos):
+class NeumologiaVistos(BaseRelacionDiaria):
     SHEET_RELACION = "RELACION MEDICO"
     SHEET_SIN_NOMBRE = "SIN NOMBRE"
     SHEET_DUPLICADOS = "DUPLICADOS"
@@ -769,11 +769,6 @@ class NeumologiaVistos(BaseVistos):
         summary_df = pd.DataFrame(summary_rows)
         return pd.concat([base, summary_df], ignore_index=True)
 
-    def _count_pendientes_days(self):
-        if self.df_pendientes is None or self.df_pendientes.empty:
-            return 0
-        return len(self.df_pendientes)
-
     def _count_observacion_days(self):
         if self.df_observacion is None or self.df_observacion.empty:
             return 0
@@ -991,21 +986,6 @@ class NeumologiaVistos(BaseVistos):
 
         self._auto_adjust_columns(worksheet)
 
-    def _auto_adjust_columns(self, worksheet):
-        for col in worksheet.columns:
-            max_length = 0
-            col_letter = col[0].column_letter
-
-            for cell in col:
-                try:
-                    if cell.value is not None:
-                        max_length = max(max_length, len(str(cell.value)))
-                except Exception:
-                    pass
-
-            adjusted_width = min(max_length + 3, 45)
-            worksheet.column_dimensions[col_letter].width = adjusted_width
-
     # =========================================================
     # RESOLUCION DE COLUMNAS
     # =========================================================
@@ -1112,31 +1092,3 @@ class NeumologiaVistos(BaseVistos):
             resolved[key] = self._find_matching_column(columns, aliases[key])
 
         return resolved
-
-    def _find_matching_column(self, columns, aliases):
-        normalized_columns = {self._normalize_col_token(c): c for c in columns}
-        for alias in aliases:
-            norm = self._normalize_col_token(alias)
-            if norm in normalized_columns:
-                return normalized_columns[norm]
-        return None
-
-    def _clean_col_name(self, value):
-        if pd.isna(value):
-            return ""
-        return str(value).strip()
-
-    def _normalize_col_token(self, text):
-        txt = self._safe_str(text).upper()
-        txt = (
-            txt.replace("Á", "A")
-            .replace("É", "E")
-            .replace("Í", "I")
-            .replace("Ó", "O")
-            .replace("Ú", "U")
-            .replace(".", "")
-            .replace("(", "")
-            .replace(")", "")
-        )
-        txt = re.sub(r"\s+", " ", txt).strip()
-        return txt
