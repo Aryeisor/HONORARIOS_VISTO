@@ -67,9 +67,17 @@ class BaseVistos(ABC):
         """Carga los datos desde el Excel"""
         pass
 
-    @abstractmethod
     def process_sin_nombre(self):
-        pass
+        """Filas sin identificación o sin nombre de paciente (vacías o en blanco)."""
+        id_col = self.colmap_main["identificacion"]
+        nom_col = self.colmap_main["nombre"]
+        mask = (
+            self.df_main[id_col].isna()
+            | (self.df_main[id_col].astype(str).str.strip() == "")
+            | self.df_main[nom_col].isna()
+            | (self.df_main[nom_col].astype(str).str.strip() == "")
+        )
+        self.df_sin_nombre = self.df_main.loc[mask].copy()
 
     @abstractmethod
     def process_duplicados(self):
@@ -95,9 +103,9 @@ class BaseVistos(ABC):
     def build_pendientes(self):
         pass
 
-    @abstractmethod
     def build_observacion(self):
-        pass
+        """Por defecto la especialidad no genera hoja de observaciones."""
+        self.df_observacion = pd.DataFrame()
 
     @abstractmethod
     def export(self):
@@ -134,6 +142,16 @@ class BaseVistos(ABC):
             return pd.to_datetime(value)
         except Exception:
             return None
+
+    def _get_working_base_excluding(self, dfs) -> "pd.DataFrame":
+        """Datos originales sin las filas ya apartadas (sin nombre, anulados, duplicados...)."""
+        exclude_ids = set()
+        for df in dfs:
+            if df is None or df.empty:
+                continue
+            if "_source_row_id" in df.columns:
+                exclude_ids.update(df["_source_row_id"].dropna().tolist())
+        return self.df_main.loc[~self.df_main["_source_row_id"].isin(exclude_ids)].copy()
 
     def _clean_col_name(self, value) -> str:
         """Encabezado limpio: espacios repetidos colapsados y sin espacios en los extremos."""

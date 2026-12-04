@@ -468,9 +468,6 @@ class NefrologiaVistos(BaseRelacionDiaria):
     # OBLIGATORIO POR BASE
     # =========================================================
 
-    def build_observacion(self):
-        self.df_observacion = pd.DataFrame()
-
     # =========================================================
     # RESUMEN RELACION
     # =========================================================
@@ -547,16 +544,6 @@ class NefrologiaVistos(BaseRelacionDiaria):
     # =========================================================
     # HELPERS
     # =========================================================
-
-    def _get_working_base_excluding(self, dfs):
-        work = self.df_main.copy()
-
-        ids = set()
-        for df in dfs:
-            if df is not None and not df.empty and "_source_row_id" in df.columns:
-                ids.update(df["_source_row_id"].tolist())
-
-        return work[~work["_source_row_id"].isin(ids)]
 
     def _clean(self, df):
         if df is None or df.empty:

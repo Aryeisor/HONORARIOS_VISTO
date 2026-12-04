@@ -111,3 +111,44 @@ def test_find_matching_column_igual_que_antes(columnas, aliases):
     for clase in (NeurocirugiaVistos, PediatriaVistos):
         obj = _crear(clase)
         assert obj._find_matching_column(columnas, aliases) == _antes_neuro_find(obj, columnas, aliases)
+
+
+# ---------------------------------------------------------------- Fase 2B: depuración común
+def _base_de_prueba():
+    df = pd.DataFrame(
+        {
+            "ID": ["1", "", None, "4", "5", "6"],
+            "NOMBRE": ["ANA", "BETO", "CARLA", " ", None, "FELIPE"],
+            "SALDO": [10, 20, 30, 40, 50, 60],
+        }
+    )
+    df["_source_row_id"] = range(len(df))
+    return df
+
+
+def _antes_working_base_nefro_neuro(self, dfs):
+    work = self.df_main.copy()
+    ids = set()
+    for df in dfs:
+        if df is not None and not df.empty and "_source_row_id" in df.columns:
+            ids.update(df["_source_row_id"].tolist())
+    return work[~work["_source_row_id"].isin(ids)]
+
+
+@pytest.mark.parametrize("clase", [NefrologiaVistos, NeurocirugiaVistos, PediatriaVistos, UrologyVistos])
+def test_base_de_trabajo_igual_que_antes(clase):
+    obj = _crear(clase)
+    obj.df_main = _base_de_prueba()
+    apartadas = [obj.df_main.iloc[[1]], None, pd.DataFrame(), obj.df_main.iloc[[3, 4]], pd.DataFrame({"x": [1]})]
+    pd.testing.assert_frame_equal(
+        obj._get_working_base_excluding(apartadas), _antes_working_base_nefro_neuro(obj, apartadas)
+    )
+
+
+@pytest.mark.parametrize("clase", [PediatriaVistos, UrologyVistos])
+def test_sin_nombre_igual_que_antes(clase):
+    obj = _crear(clase)
+    obj.df_main = _base_de_prueba()
+    obj.colmap_main = {"identificacion": "ID", "nombre": "NOMBRE"}
+    obj.process_sin_nombre()
+    assert list(obj.df_sin_nombre["_source_row_id"]) == [1, 2, 3, 4]
