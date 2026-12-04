@@ -9,7 +9,6 @@ import ttkbootstrap as tb
 from ttkbootstrap.constants import *
 
 from honorarios_app.services.specialty_factory import get_all_specialties
-from honorarios_app.specialties.urology import UrologyVistos
 from honorarios_app.ui.controller import AppController
 
 
@@ -402,7 +401,7 @@ class MainWindow:
             buttons_frame,
             text="Procesar archivo y generar liquidación",
             style="BluePrimary.TButton",
-            command=self._procesar_con_opcion_equipos,
+            command=self._procesar,
         )
         self.btn_procesar.grid(row=0, column=0, sticky="ew", padx=(0, 8))
         ToolTip(
@@ -738,23 +737,9 @@ class MainWindow:
     # =============================
     # MÉTODOS PÚBLICOS UI
     # =============================
-    def _procesar_con_opcion_equipos(self) -> None:
-        if self.get_especialidad() != "Urology":
-            self.controller.procesar()
+    def _procesar(self) -> None:
+        if self.get_especialidad() == "Urology" and not self._validar_formulario_urology():
             return
-
-        if not self._validar_formulario_urology():
-            return
-
-        pagar_equipos = messagebox.askyesnocancel(
-            "Liquidación de Equipos",
-            "¿Desea incluir el pago de equipos en esta liquidación?",
-            parent=self.root,
-        )
-        if pagar_equipos is None:
-            return
-
-        UrologyVistos.configurar_pago_equipos(pagar_equipos)
         self.controller.procesar()
 
     def _validar_formulario_urology(self) -> bool:

@@ -1,26 +1,36 @@
-import pytest
+import pandas as pd
 
-from honorarios_app.specialties.urology import UrologyVistos
 from tests.ayuda_liquidacion import liquidar
 
 
-@pytest.fixture
-def sin_pago_de_equipos():
-    """El sistema ya no liquida equipos. Se restaura el valor original al terminar."""
-    anterior = UrologyVistos._pagar_equipos_configurado
-    UrologyVistos.configurar_pago_equipos(False)
-    yield
-    UrologyVistos.configurar_pago_equipos(anterior)
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Falla conocida (se corrige en la fase 1): KeyError 'IDENTIFICACION' en UrologyVistos._build_pre_from_main. "
-        "En la hoja CONSULTA EXTERNA los encabezados están corridos una columna respecto a los datos, "
-        "no se reconoce ninguna fecha y todas las filas se descartan."
-    ),
-)
-def test_urology_liquida_sin_errores(tmp_path, sin_pago_de_equipos):
-    resultado, _ = liquidar("Urology", "Urology", tmp_path)
+def test_urology_liquida_sin_errores(tmp_path):
+    """Antes fallaba con KeyError 'IDENTIFICACION': en CONSULTA EXTERNA los encabezados vienen
+    corridos y FECHA_ESTADO trae la EPS. La fecha de la consulta es la columna FECHA."""
+    resultado, salida = liquidar("Urology", "Urology", tmp_path)
     assert resultado.success, resultado.error
+    consulta = pd.read_excel(salida, sheet_name="CONSULTA EXTERNA")
+    pacientes = consulta[consulta["RELACION MEDICO"] == "RELACION MEDICO"]
+    assert len(pacientes) == 9
+    total = consulta[consulta["FECHA"] == "TOTAL"]["VALOR"].iloc[0]
+    assert total == 389331
+
+
+def test_urology_no_pregunta_ni_paga_equipos(tmp_path):
+    from honorarios_app.specialties.urology import UrologyVistos
+
+    assert UrologyVistos._pagar_equipos_configurado is False
+
+
+def test_urology_cirugia_sin_columnas_de_equipos_y_con_sheet0(tmp_path):
+    from openpyxl import load_workbook
+
+    resultado, salida = liquidar("Urology", "Urology", tmp_path)
+    assert resultado.success, resultado.error
+    libro = load_workbook(salida)
+    assert libro.sheetnames[0] == "Sheet0"
+    encabezados = [c.value for c in libro["CIRUGIA"][1]]
+    assert "EQUIPO AUTORIZADO" not in encabezados
+    assert "VALOR" not in encabezados
+    assert "TOTAL" in encabezados
+    ultima = [c.value for c in libro["CIRUGIA"][libro["CIRUGIA"].max_row]]
+    assert ultima[encabezados.index("VALOR CLINICA")] == ultima[encabezados.index("TOTAL")]

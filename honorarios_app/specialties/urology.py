@@ -8,6 +8,7 @@ from openpyxl import load_workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
+from honorarios_app.core.hoja_original import copiar_hoja_original
 from honorarios_app.specialties.base_vistos import BaseVistos
 
 class UrologyVistos(BaseVistos):
@@ -39,7 +40,8 @@ class UrologyVistos(BaseVistos):
     MAX_SCAN_HEADER_ROWS = 20
     MAX_EMPTY_ROWS_BREAK = 40
 
-    _pagar_equipos_configurado = True
+    # El sistema ya no liquida equipos (se quitó la pregunta de la pantalla).
+    _pagar_equipos_configurado = False
 
     @classmethod
     def configurar_pago_equipos(cls, pagar_equipos: bool) -> None:
@@ -584,7 +586,11 @@ class UrologyVistos(BaseVistos):
                 empty_streak = 0
 
             if relation_type == "consulta":
-                fecha_val = self._cell_by_alias(ws, r, header_index, ["FECHA_ESTADO", "FECHA"])
+                # La fecha de la consulta es la columna FECHA. En algunos archivos FECHA_ESTADO trae
+                # la EPS (encabezados corridos), por eso solo se usa si FECHA no es una fecha válida.
+                fecha_val = self._cell_by_alias(ws, r, header_index, ["FECHA"])
+                if pd.isna(pd.to_datetime(fecha_val, errors="coerce", dayfirst=True)):
+                    fecha_val = self._cell_by_alias(ws, r, header_index, ["FECHA_ESTADO"])
                 doc_val = self._cell_by_alias(ws, r, header_index, ["DOCUMENTO", "CEDULA", "IDENTIFICACION"])
                 nombre = self._cell_by_alias(ws, r, header_index, ["PACIENTE", "NOMBRE"])
                 eps = ""
@@ -739,6 +745,10 @@ class UrologyVistos(BaseVistos):
         self.df_out_consulta = self._build_out_consulta(cons_match)
         self.df_out_cirugia = self._build_out_cirugia(cir_match)
         self.df_total = self._build_total_sheet()
+        # Ya no se pagan equipos: estas dos columnas no se muestran en la hoja CIRUGIA.
+        self.df_out_cirugia = self.df_out_cirugia.drop(
+            columns=["EQUIPO AUTORIZADO", "VALOR"], errors="ignore"
+        )
 
     def _build_pre_urology(self) -> pd.DataFrame:
         base = self._prepare_main_base(self.df_sheet2)
@@ -792,6 +802,14 @@ class UrologyVistos(BaseVistos):
 
         if base.empty:
             return pd.DataFrame(columns=columns),pd.DataFrame()
+
+        if rel_df is None or rel_df.empty or "IDENTIFICACION" not in rel_df.columns:
+            # Relación del médico vacía o sin filas con fecha válida: no hay nada que cruzar,
+            # todo lo facturado queda como "no visto por el médico".
+            self._log("Aviso: la relación del médico no tiene filas con fecha válida; se omite el cruce.")
+            rel_df = pd.DataFrame(
+                columns=["IDENTIFICACION", "FECHA", "VALOR_RELACION", "COLUMNA"]
+            )
 
         rel=rel_df.copy()
 
@@ -1820,6 +1838,9 @@ class UrologyVistos(BaseVistos):
             self._apply_total_style(wb[self.SHEET_TOTAL])
             self._apply_pendientes_style(wb[self.SHEET_PENDIENTES])
 
+            # La hoja original de Hosvital (Sheet0) va primero y sin modificar.
+            copiar_hoja_original(wb, self.input_path, self.sheet_main_name)
+
     def _prepare_output_df(self, df: Optional[pd.DataFrame]) -> pd.DataFrame:
         if df is None or df.empty:
             return pd.DataFrame()
@@ -2000,14 +2021,13 @@ class UrologyVistos(BaseVistos):
         ws.cell(r, 10, self.cirugia_totals.get("VALOR EQUIPO", 0))
         ws.cell(r, 11, self.cirugia_totals.get("VALOR TOTAL", 0))
         ws.cell(r, 15, self.cirugia_totals.get("VALOR CLINICA", 0))
-        ws.cell(r, 17, self.cirugia_totals.get("VALOR", 0))
-        ws.cell(r, 18, self.cirugia_totals.get("TOTAL", 0))
+        ws.cell(r, 16, self.cirugia_totals.get("TOTAL", 0))
 
         yellow = PatternFill("solid", fgColor="FFF2CC")
         red_font = Font(color="FF0000", bold=True)
         thin = Side(style="thin", color="000000")
         border = Border(left=thin, right=thin, top=thin, bottom=thin)
-        for c in [1, 9, 10, 11, 15, 17, 18]:
+        for c in [1, 9, 10, 11, 15, 16]:
             ws.cell(r, c).fill = yellow
             ws.cell(r, c).font = red_font
             ws.cell(r, c).border = border
@@ -2122,7 +2142,7 @@ class UrologyVistos(BaseVistos):
 
         if df is not None and not df.empty and "PREAUTORIZACION" in df.columns:
             df_work = df.copy()
-            df_work["_valor_num"] = pd.to_numeric(df_work.get("VALOR", 0), errors="coerce").fillna(0)
+            df_work["_valor_num"] = pd.to_numeric(df_work.get("VALOR", pd.Series(0, index=df_work.index)), errors="coerce").fillna(0)
 
             if "OBSERVACION" not in df_work.columns:
                 df_work["OBSERVACION"] = ""
