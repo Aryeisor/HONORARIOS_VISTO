@@ -34,3 +34,10 @@ def test_urology_cirugia_sin_columnas_de_equipos_y_con_sheet0(tmp_path):
     assert "TOTAL" in encabezados
     ultima = [c.value for c in libro["CIRUGIA"][libro["CIRUGIA"].max_row]]
     assert ultima[encabezados.index("VALOR CLINICA")] == ultima[encabezados.index("TOTAL")]
+
+
+def test_urology_liquidacion_igual_a_la_referencia(tmp_path):
+    """Referencia = salida del sistema validada por Miguel (4-dic-2026), no el archivo editado a mano."""
+    from tests.ayuda_liquidacion import verificar_contra_referencia
+
+    verificar_contra_referencia("Urology", "Urology", tmp_path)

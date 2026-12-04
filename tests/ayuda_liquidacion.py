@@ -1,6 +1,7 @@
 """Ayudas compartidas por las pruebas de cada especialidad."""
 from __future__ import annotations
 
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,10 @@ DATOS = Path(__file__).resolve().parent / "datos"
 def buscar_unico(carpeta: str, patron: str) -> Path:
     """Busca un único archivo en tests/datos/<carpeta>. Si no hay datos, salta la prueba."""
     base = DATOS / carpeta
-    encontrados = sorted(base.glob(patron)) if base.is_dir() else []
+    # fnmatchcase: en Windows glob ignora mayúsculas y "..._ENTRADA.xlsx" se confundiría con "..._entrada.xlsx".
+    encontrados = (
+        sorted(p for p in base.glob(patron) if fnmatchcase(p.name, patron)) if base.is_dir() else []
+    )
     if not encontrados:
         pytest.skip(f"Faltan datos de prueba: {base / patron}")
     assert len(encontrados) == 1, f"Se esperaba un solo archivo {patron} en {base}, hay {len(encontrados)}"
