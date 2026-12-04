@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import os
+import queue
 import re
 import subprocess
 import sys
+import threading
 import unicodedata
 from pathlib import Path
 from tkinter import filedialog
@@ -14,8 +16,6 @@ from honorarios_app.config.constants import APP_TITLE
 from honorarios_app.core.processor import Processor
 from honorarios_app.services.specialty_factory import (
     build_specialty_help_message,
-    get_doctors_for_specialty,
-    specialty_requires_doctor,
     validate_input_file_for_specialty,
 )
 
@@ -27,6 +27,8 @@ class AppController:
         self.ultimo_archivo_generado: str = ""
         self.ultimo_resultado = None
         self.historial_procesos: list[dict] = []
+        self._cola: queue.Queue = queue.Queue()
+        self._proceso_activo = False
 
     # =============================
     # UTILIDADES DE RUTAS
@@ -65,7 +67,6 @@ class AppController:
 
     def _build_suggested_output_name(self) -> str:
         especialidad = self.view.get_especialidad()
-        medico = self.view.get_medico()
         archivo = self.view.get_archivo()
 
         if not especialidad or not archivo:
@@ -73,9 +74,6 @@ class AppController:
 
         input_name = Path(archivo).stem
         parts = ["HONORARIOS", self._sanitize_filename_part(especialidad)]
-
-        if specialty_requires_doctor(especialidad) and medico:
-            parts.append(self._sanitize_filename_part(medico))
 
         parts.append(self._sanitize_filename_part(input_name))
         return "_".join([p for p in parts if p]) + ".xlsx"
@@ -93,26 +91,6 @@ class AppController:
         self.view.set_especialidad_metric(especialidad or "—")
         self.view.log(f"Especialidad seleccionada: {especialidad}", "info")
         self.view.set_estado("Especialidad seleccionada")
-
-        if specialty_requires_doctor(especialidad):
-            medicos = get_doctors_for_specialty(especialidad)
-            self.view.set_medicos_options(medicos)
-            self.view.habilitar_selector_medico(True)
-            self.view.log(
-                f"Se habilitó la selección de médico para {especialidad}.",
-                "info",
-            )
-        else:
-            self.view.set_medicos_options([])
-            self.view.habilitar_selector_medico(False)
-
-        self.actualizar_nombre_salida_automatico()
-
-    def on_medico_changed(self) -> None:
-        medico = self.view.get_medico()
-        if medico:
-            self.view.log(f"Médico seleccionado: {medico}", "info")
-            self.view.set_estado("Médico seleccionado")
 
         self.actualizar_nombre_salida_automatico()
 
@@ -149,17 +127,10 @@ class AppController:
     # =============================
     def validar_archivo(self) -> None:
         especialidad = self.view.get_especialidad()
-        medico = self.view.get_medico()
         archivo = self.view.get_archivo()
 
         if not especialidad:
             self.view.mostrar_error("Debes seleccionar una especialidad.")
-            return
-
-        if specialty_requires_doctor(especialidad) and not medico:
-            self.view.mostrar_error(
-                "Debes seleccionar el médico correspondiente para esta especialidad."
-            )
             return
 
         if not archivo:
@@ -246,19 +217,12 @@ class AppController:
     # =============================
     def procesar(self) -> None:
         especialidad = self.view.get_especialidad()
-        medico = self.view.get_medico()
         archivo = self.view.get_archivo()
         carpeta_salida = self.view.get_carpeta_salida()
         output_filename = self.view.get_output_filename()
 
         if not especialidad:
             self.view.mostrar_error("Debes seleccionar una especialidad.")
-            return
-
-        if specialty_requires_doctor(especialidad) and not medico:
-            self.view.mostrar_error(
-                "Debes seleccionar el médico correspondiente para esta especialidad."
-            )
             return
 
         if not archivo:
@@ -286,29 +250,81 @@ class AppController:
         self.view.set_progreso(20, "Preparando procesamiento")
 
         self.view.log(f"Especialidad: {especialidad}", "info")
-        if specialty_requires_doctor(especialidad):
-            self.view.log(f"Médico seleccionado: {medico}", "info")
         self.view.log(f"Archivo de entrada: {archivo}", "info")
         self.view.log(f"Carpeta de salida: {carpeta_salida}", "info")
         self.view.log(f"Archivo de salida sugerido/manual: {output_filename}", "info")
 
-        result = self.processor.run(
-            specialty_name=especialidad,
-            doctor_name=medico,
-            input_file=archivo,
-            output_dir=carpeta_salida,
-            output_filename=output_filename,
-            progress_callback=self.view.set_progreso,
+        if self._proceso_activo:
+            return
+
+        # El proceso corre en un hilo aparte para que la ventana no se congele.
+        # El hilo solo deja mensajes en la cola; únicamente el hilo principal toca la ventana.
+        self._proceso_activo = True
+        self._cola = queue.Queue()
+        self.view.set_procesando(True)
+        cola = self._cola
+
+        def trabajo() -> None:
+            try:
+                resultado = self.processor.run(
+                    specialty_name=especialidad,
+                    doctor_name="",
+                    input_file=archivo,
+                    output_dir=carpeta_salida,
+                    output_filename=output_filename,
+                    progress_callback=lambda valor, texto: cola.put(("progreso", valor, texto)),
+                )
+                cola.put(("fin", resultado))
+            except BaseException as exc:  # noqa: BLE001 - nada debe dejar la ventana bloqueada
+                cola.put(("excepcion", exc))
+
+        threading.Thread(target=trabajo, name="liquidacion", daemon=True).start()
+        self.view.programar(100, self._revisar_cola)
+
+    def _revisar_cola(self) -> None:
+        """Se ejecuta en el hilo principal: pinta el avance y detecta cuándo terminó el proceso."""
+        try:
+            while True:
+                evento = self._cola.get_nowait()
+                if evento[0] == "progreso":
+                    self.view.set_progreso(evento[1], evento[2])
+                elif evento[0] == "fin":
+                    self._terminar_proceso(evento[1])
+                    return
+                else:
+                    self._terminar_proceso_con_excepcion(evento[1])
+                    return
+        except queue.Empty:
+            pass
+        self.view.programar(100, self._revisar_cola)
+
+    def _terminar_proceso_con_excepcion(self, exc: BaseException) -> None:
+        self._proceso_activo = False
+        self.view.set_procesando(False)
+        self.view.set_estado("Error")
+        self.view.log(f"Error inesperado: {exc}", "error")
+        self.view.mostrar_error_detallado(
+            paso="Procesamiento",
+            causa="Ocurrió un error inesperado.",
+            detalle=f"{type(exc).__name__}: {exc}",
+            log_file="",
         )
+
+    def _terminar_proceso(self, result) -> None:
+        self._proceso_activo = False
+        self.view.set_procesando(False)
 
         if not result.success:
             self.view.set_estado("Error")
             self.view.log(f"Error en el procesamiento:\n{result.error}", "error")
-            texto_error = "Ocurrió un error durante el procesamiento.\n\n" f"{result.error}"
             if result.log_file:
                 self.view.log(f"Registro de esta ejecución: {result.log_file}", "info")
-                texto_error += f"\n\nRegistro técnico: {result.log_file}"
-            self.view.mostrar_error(texto_error)
+            self.view.mostrar_error_detallado(
+                paso=result.paso,
+                causa=result.causa or result.error,
+                detalle=result.detalle,
+                log_file=result.log_file,
+            )
             return
 
         self.ultimo_archivo_generado = result.output_file
@@ -344,17 +360,10 @@ class AppController:
 
     def simular_procesamiento(self) -> None:
         especialidad = self.view.get_especialidad()
-        medico = self.view.get_medico()
         archivo = self.view.get_archivo()
 
         if not especialidad:
             self.view.mostrar_error("Debes seleccionar una especialidad.")
-            return
-
-        if specialty_requires_doctor(especialidad) and not medico:
-            self.view.mostrar_error(
-                "Debes seleccionar el médico correspondiente para esta especialidad."
-            )
             return
 
         if not archivo:
@@ -389,7 +398,6 @@ class AppController:
 
         mensaje = [
             f"Especialidad: {especialidad}",
-            f"Médico / Grupo: {medico if medico else 'No aplica'}",
             f"Archivo: {archivo}",
             "",
             f"Hojas detectadas: {', '.join(detected) if detected else 'Ninguna'}",
@@ -536,8 +544,6 @@ class AppController:
             return
 
         self.view.combo_especialidad.set("")
-        self.view.set_medicos_options([])
-        self.view.habilitar_selector_medico(False)
         self.view.set_archivo("")
         self.view.set_carpeta_salida("")
         self.view.set_output_filename("")

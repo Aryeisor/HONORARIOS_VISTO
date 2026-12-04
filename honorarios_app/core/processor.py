@@ -300,29 +300,11 @@ class Processor:
     ) -> dict[str, Any]:
         registros = len(processor_instance.df_sheet2) if hasattr(processor_instance, "df_sheet2") else 0
 
-        no_fact_cir = 0
-        if hasattr(processor_instance, "df_cirugia") and not processor_instance.df_cirugia.empty:
-            if "OBSERVACION GENERAL" in processor_instance.df_cirugia.columns:
-                no_fact_cir = int(
-                    processor_instance.df_cirugia["OBSERVACION GENERAL"]
-                    .astype(str)
-                    .str.contains("NO FACTURABLE", na=False)
-                    .sum()
-                )
-
-        no_fact_inter = 0
-        if hasattr(processor_instance, "df_inter") and not processor_instance.df_inter.empty:
-            if "OBSERVACION GENERAL" in processor_instance.df_inter.columns:
-                no_fact_inter = int(
-                    processor_instance.df_inter["OBSERVACION GENERAL"]
-                    .astype(str)
-                    .str.contains(
-                        "REALIZO PROCEDIMIENTO QUIRURGICO|SOLICITO PROCEDIMIENTO QUIRURGICO",
-                        na=False,
-                        regex=True,
-                    )
-                    .sum()
-                )
+        # "No facturables" en Neurocirugía = lo que el médico relacionó y no aparece facturado
+        # (filas de PENDIENTES X FACT). Antes se buscaba una observación que nunca se llenaba y daba siempre 0.
+        no_fact = 0
+        if hasattr(processor_instance, "df_pendientes") and processor_instance.df_pendientes is not None:
+            no_fact = int(len(processor_instance.df_pendientes))
 
         hojas_generadas = [
             "DUPLICADOS",
@@ -340,7 +322,7 @@ class Processor:
 
         return {
             "registros": registros,
-            "no_facturables": no_fact_cir + no_fact_inter,
+            "no_facturables": no_fact,
             "hojas_generadas": hojas_generadas,
             "output_file_name": Path(output_file).name,
         }
