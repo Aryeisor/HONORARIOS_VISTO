@@ -2305,10 +2305,11 @@ class UrologyVistos(BaseVistos):
                 return valor
 
         # fallback automático
-        return self.tarifario_proc_map.get(
-            code,
-            0
-        )
+        valor = self.tarifario_proc_map.get(code)
+        if valor is None:
+            self._registrar_sin_tarifa(code)
+            return 0
+        return valor
         
     def _usa_nueva_contraoferta(
         self,

@@ -93,3 +93,23 @@ def test_un_error_se_muestra_con_paso_causa_y_registro(tmp_path):
     assert isinstance(error, dict)
     assert error["causa"]
     assert error["log_file"]
+
+
+def test_los_avisos_de_codigos_sin_tarifa_se_muestran_al_terminar(tmp_path, monkeypatch):
+    from honorarios_app.core.processor import ProcessResult
+
+    vista = VentanaFalsa("x.xlsx", str(tmp_path))
+    registros = []
+    vista.log = lambda mensaje, tipo="info": registros.append((tipo, mensaje))
+    controlador = AppController(vista)
+    monkeypatch.setattr(controlador, "_guardar_historial", lambda **k: None)
+
+    resultado = ProcessResult(
+        success=True, specialty="Pediatría", output_file="s.xlsx",
+        avisos=["2 código(s) sin tarifa en la base: 111111, 222222."],
+    )
+    controlador._terminar_proceso(resultado)
+
+    assert ("warn", resultado.avisos[0]) in registros
+    titulo, mensaje = vista.infos[-1]
+    assert "Atención" in mensaje and "111111" in mensaje

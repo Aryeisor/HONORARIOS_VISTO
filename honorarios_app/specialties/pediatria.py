@@ -1845,7 +1845,12 @@ class PediatriaVistos(BaseVistos):
         return txt
 
     def _tarifa_value(self, code: str) -> float:
-        return float(self.tarifario_map.get(self._normalize_code(code), {}).get("valor", 0.0))
+        code_norm = self._normalize_code(code)
+        dato = self.tarifario_map.get(code_norm)
+        if dato is None:
+            self._registrar_sin_tarifa(code_norm)
+            return 0.0
+        return float(dato.get("valor", 0.0))
 
     def _tarifa_desc(self, code: str) -> str:
         return str(self.tarifario_map.get(self._normalize_code(code), {}).get("descripcion", ""))
