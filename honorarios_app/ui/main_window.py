@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
-from tkinter import Canvas, Toplevel, messagebox
+from tkinter import Canvas, Text, Toplevel, messagebox
 from tkinter.scrolledtext import ScrolledText
 
 import ttkbootstrap as tb
@@ -294,23 +294,6 @@ class MainWindow:
             self.combo_especialidad,
             "Selecciona la especialidad médica que deseas procesar. "
             "Esto define la lógica de validación, las hojas obligatorias y las reglas de negocio.",
-        )
-
-        tb.Label(form_frame, text="Médico / Grupo:").grid(row=1, column=0, sticky="w", pady=6)
-
-        self.combo_medico = tb.Combobox(
-            form_frame,
-            values=[],
-            state="disabled",
-        )
-        self.combo_medico.grid(row=1, column=1, columnspan=2, sticky="ew", pady=6)
-        self.combo_medico.bind(
-            "<<ComboboxSelected>>",
-            lambda event: self.controller.on_medico_changed(),
-        )
-        ToolTip(
-            self.combo_medico,
-            "Selecciona el médico o grupo cuando la especialidad lo requiera.",
         )
 
         tb.Label(form_frame, text="Archivo Excel:").grid(row=2, column=0, sticky="w", pady=6)
@@ -787,19 +770,72 @@ class MainWindow:
     def get_especialidad(self) -> str:
         return self.combo_especialidad.get().strip()
 
-    def get_medico(self) -> str:
-        return self.combo_medico.get().strip()
+    def programar(self, milisegundos: int, funcion) -> None:
+        """Ejecuta `funcion` en el hilo de la ventana dentro de `milisegundos`."""
+        self.root.after(milisegundos, funcion)
 
-    def set_medicos_options(self, opciones: list[str]) -> None:
-        self.combo_medico["values"] = opciones
-        self.combo_medico.set("")
+    def set_procesando(self, procesando: bool) -> None:
+        estado = "disabled" if procesando else "normal"
+        self.btn_procesar.config(state=estado)
+        self.btn_limpiar.config(state=estado)
 
-    def habilitar_selector_medico(self, habilitar: bool) -> None:
-        if habilitar:
-            self.combo_medico.config(state="readonly")
-        else:
-            self.combo_medico.set("")
-            self.combo_medico.config(state="disabled")
+    def _centrar_sobre_ventana(self, ventana, ancho: int, alto: int) -> None:
+        """Centra `ventana` sobre la ventana principal (sin salirse de la pantalla)."""
+        self.root.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - ancho) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - alto) // 2
+        x = max(0, min(x, self.root.winfo_screenwidth() - ancho))
+        y = max(0, min(y, self.root.winfo_screenheight() - alto))
+        ventana.geometry(f"{ancho}x{alto}+{x}+{y}")
+
+    def mostrar_error_detallado(self, paso: str, causa: str, detalle: str, log_file: str) -> None:
+        """Ventana de error con Paso, Causa, Detalle y la ruta del registro técnico."""
+        ventana = tb.Toplevel(self.root)
+        ventana.title("Error en el procesamiento")
+        ventana.transient(self.root)
+        self._centrar_sobre_ventana(ventana, 640, 420)
+
+        marco = tb.Frame(ventana, padding=14)
+        marco.pack(fill=BOTH, expand=YES)
+
+        tb.Label(
+            marco,
+            text="Ocurrió un error durante el procesamiento",
+            font=("Segoe UI", 12, "bold"),
+        ).pack(anchor="w", pady=(0, 8))
+
+        texto = Text(marco, wrap="word", height=14)
+        texto.pack(fill=BOTH, expand=YES)
+        lineas = []
+        if paso:
+            lineas.append(f"Paso: {paso}")
+        lineas.append(f"Causa: {causa}")
+        if detalle:
+            lineas.append(f"Detalle: {detalle}")
+        if log_file:
+            lineas.append(f"Registro técnico: {log_file}")
+        contenido = "\n\n".join(lineas)
+        texto.insert("1.0", contenido)
+        texto.config(state="disabled")
+
+        botones = tb.Frame(marco)
+        botones.pack(fill=X, pady=(10, 0))
+
+        def copiar() -> None:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(contenido)
+
+        def abrir_registro() -> None:
+            carpeta = Path(log_file).parent
+            if carpeta.exists():
+                self.controller._abrir_ruta(str(carpeta))
+
+        tb.Button(botones, text="Copiar detalle", command=copiar).pack(side=LEFT)
+        if log_file:
+            tb.Button(botones, text="Abrir carpeta del registro", command=abrir_registro).pack(
+                side=LEFT, padx=8
+            )
+        tb.Button(botones, text="Cerrar", command=ventana.destroy).pack(side=RIGHT)
 
     def set_estado(self, texto: str) -> None:
         self.metric_estado.config(text=texto)
