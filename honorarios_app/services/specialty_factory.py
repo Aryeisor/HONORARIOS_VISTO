@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from honorarios_app.specialties.registro import listar_nombres
 from honorarios_app.config.specialty_requirements import (
     build_specialty_requirements_message,
     get_doctors_for_specialty,
@@ -11,17 +12,8 @@ from honorarios_app.config.specialty_requirements import (
 )
 
 
-SPECIALTY_ORDER = [
-    "Nefrología",
-    "Neumología",
-    "Neurocirugía",
-    "Pediatría",
-    "Urology",
-]
-
-
 def get_all_specialties() -> list[str]:
-    return SPECIALTY_ORDER.copy()
+    return listar_nombres()
 
 
 def get_specialty_metadata(specialty_name: str) -> dict:
