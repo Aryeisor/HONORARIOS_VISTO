@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 import pandas as pd
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
+from honorarios_app.core.hoja_original import copiar_hoja_original
 from honorarios_app.specialties.base_vistos import BaseVistos
 
 
@@ -266,6 +267,8 @@ class NeurocirugiaVistos(BaseVistos):
         self.df_sheet2["CODIGO_CUPS"] = self.df_sheet2[proc_col].map(self._normalize_code)
         self.df_sheet2["FECHA_FMT"] = self.df_sheet2[fecha_col].map(self._format_date)
         self.df_sheet2["COLUMNA"] = self.df_sheet2["CC"] + self.df_sheet2["CODIGO_CUPS"]
+        # Clave de cirugía con fecha: un procedimiento solo se paga el día en que está facturado.
+        self.df_sheet2["_CLAVE_FECHA"] = self.df_sheet2["COLUMNA"] + "|" + self.df_sheet2["FECHA_FMT"]
         self.df_sheet2["COLUMNA_FECHA"] = (
             self.df_sheet2["CC"]
             + self.df_sheet2["FECHA_FMT"]
@@ -303,13 +306,13 @@ class NeurocirugiaVistos(BaseVistos):
             return
 
         keys_rel = set(
-            self.df_rel_cirugia["COLUMNA"]
+            self.df_rel_cirugia["_CLAVE_FECHA"]
             .dropna()
             .astype(str)
         )
 
         df = self.df_sheet2[
-            self.df_sheet2["COLUMNA"]
+            self.df_sheet2["_CLAVE_FECHA"]
             .astype(str)
             .isin(keys_rel)
         ].copy()
@@ -358,12 +361,16 @@ class NeurocirugiaVistos(BaseVistos):
                     rel_cantidad2["CC"].astype(str)
                     + "|"
                     + rel_cantidad2["CODIGO_NORM"].astype(str)
+                    + "|"
+                    + rel_cantidad2["FECHA"].astype(str)
                 )
 
                 df["_KEY_DOBLE"] = (
                     df["CC"].astype(str)
                     + "|"
                     + df["CODIGO_CUPS"].astype(str)
+                    + "|"
+                    + df["FECHA_FMT"].astype(str)
                 )
 
                 for key, grupo in df.groupby("_KEY_DOBLE"):
@@ -397,7 +404,7 @@ class NeurocirugiaVistos(BaseVistos):
         # LLAVE UNICA PARA PROCEDIMIENTOS DOBLES REALES
         # ==================================================
 
-        df["COLUMNA_REAL"] = df["COLUMNA"]
+        df["COLUMNA_REAL"] = df["_CLAVE_FECHA"]
 
         mask_doble = (
             df["ES_DOBLE_REAL"] == True
@@ -407,7 +414,7 @@ class NeurocirugiaVistos(BaseVistos):
 
             contador = (
                 df[mask_doble]
-                .groupby(["CC", "CODIGO_CUPS"])
+                .groupby(["CC", "CODIGO_CUPS", "FECHA_FMT"])
                 .cumcount()
                 + 1
             )
@@ -418,7 +425,7 @@ class NeurocirugiaVistos(BaseVistos):
             ] = (
                 df.loc[
                     mask_doble,
-                    "COLUMNA"
+                    "_CLAVE_FECHA"
                 ]
                 + "_"
                 + contador.astype(str)
@@ -448,13 +455,15 @@ class NeurocirugiaVistos(BaseVistos):
             if not dobles.empty:
 
                 for key, grupo in dobles.groupby(
-                    ["CC", "CODIGO_CUPS"]
+                    ["CC", "CODIGO_CUPS", "FECHA_FMT"]
                 ):
 
                     rel_match = df[
                         (df["CC"] == str(key[0]))
                         &
                         (df["CODIGO_NORM"] == str(key[1]))
+                        &
+                        (df["FECHA"] == str(key[2]))
                     ]
 
                     if rel_match.empty:
@@ -493,6 +502,8 @@ class NeurocirugiaVistos(BaseVistos):
                     str(fila["CC"])
                     + "|"
                     + str(fila["CODIGO_NORM"])
+                    + "|"
+                    + str(fila["FECHA"])
                 )
 
                 match = df_dobles[
@@ -500,6 +511,8 @@ class NeurocirugiaVistos(BaseVistos):
                         df_dobles["CC"].astype(str)
                         + "|"
                         + df_dobles["CODIGO_NORM"].astype(str)
+                        + "|"
+                        + df_dobles["FECHA"].astype(str)
                     )
                     == key_actual
                 ]
@@ -523,10 +536,10 @@ class NeurocirugiaVistos(BaseVistos):
             pre_map.update(
                 self.df_pre_cirugia
                 .drop_duplicates(
-                    subset=["COLUMNA"],
+                    subset=["_CLAVE_FECHA"],
                     keep="first"
                 )
-                .set_index("COLUMNA")["VALOR_BASE"]
+                .set_index("_CLAVE_FECHA")["VALOR_BASE"]
                 .to_dict()
             )
 
@@ -543,7 +556,7 @@ class NeurocirugiaVistos(BaseVistos):
 
         df["RELACION MEDICO"] = "RELACION MEDICO"
         
-        df["KEY_PRE"] = df["COLUMNA"]
+        df["KEY_PRE"] = df["_CLAVE_FECHA"]
 
         if "COLUMNA_REAL" in df.columns:
 
@@ -634,8 +647,9 @@ class NeurocirugiaVistos(BaseVistos):
         # RESTO FACTURADOS = 60%
         # ==========================================
 
+        # El 100% / 60% se aplica por paciente y por día: cada día es una operación nueva.
         for cc, idxs in df.groupby(
-            "CC",
+            ["CC", "FECHA"],
             dropna=False
         ).groups.items():
 
@@ -730,6 +744,8 @@ class NeurocirugiaVistos(BaseVistos):
 
         base_cols = []
 
+        self._asegurar_fecha_atencion(df)
+
         for alias in [
             "N°",
             "N",
@@ -784,8 +800,9 @@ class NeurocirugiaVistos(BaseVistos):
 
         codigo_col = self.colmap_main["codigo_procedimiento"]
 
+        # CODIGO_CUPS ya viene normalizado (sin ".0" cuando Excel lee el código como número)
         df_inter_sheet2 = self.df_sheet2[
-            self.df_sheet2[codigo_col]
+            self.df_sheet2["CODIGO_CUPS"]
             .astype(str)
             .str.strip()
             .isin([
@@ -996,6 +1013,8 @@ class NeurocirugiaVistos(BaseVistos):
             lambda x: "PREAUTORIZACION" if str(x) in pre_map else "#N/A"
         )
 
+        fecha_atencion_agregada = self._asegurar_fecha_atencion(df)
+
         helper_cols_ocultar = {
             "FECHA",
             "CC",
@@ -1014,6 +1033,9 @@ class NeurocirugiaVistos(BaseVistos):
             }
             and not str(c).startswith("_")
         ]
+
+        if fecha_atencion_agregada:
+            original_cols = self._ubicar_fecha_atencion(original_cols)
 
         extras = [
             "VALOR BRUTO 100%",
@@ -1172,6 +1194,8 @@ class NeurocirugiaVistos(BaseVistos):
             lambda x: "PREAUTORIZACION" if str(x) in pre_map else "#N/A"
         )
 
+        fecha_atencion_agregada = self._asegurar_fecha_atencion(df)
+
         helper_cols_ocultar = {
             "FECHA", "CC", "NOMBRE", "EPS_NORM", "FECHA_COL",
         }
@@ -1181,6 +1205,8 @@ class NeurocirugiaVistos(BaseVistos):
             and c not in {"VALOR NETO", "VALOR BRUTO 100%", "VALOR DEL 20%", "COLUMNA", "PREAUTORIZACION", "RELACION MEDICO"}
             and not str(c).startswith("_")
         ]
+        if fecha_atencion_agregada:
+            original_cols = self._ubicar_fecha_atencion(original_cols)
         extras = ["VALOR BRUTO 100%", "VALOR DEL 20%", "VALOR NETO", "COLUMNA", "PREAUTORIZACION", "RELACION MEDICO"]
         self.df_consulta = df[original_cols + extras].copy()
 
@@ -1189,22 +1215,26 @@ class NeurocirugiaVistos(BaseVistos):
         # Ya no se excluyen registros por observaciones de no facturable.
         cols_pre_cx = set()
         if not self.df_pre_cirugia.empty:
-            cols_pre_cx = set(self.df_pre_cirugia["COLUMNA"].dropna().astype(str))
+            cols_pre_cx = set(self.df_pre_cirugia["_CLAVE_FECHA"].dropna().astype(str))
 
         pend_cx = pd.DataFrame()
         if not self.df_rel_cirugia.empty:
-            pacientes_con_pre_cx = set()
+            # Un día de cirugía queda pendiente cuando NO tiene ningún procedimiento facturado
+            # ese día. Si el día tiene facturado algo (Facturación factura máximo 2 por paciente
+            # y día), los demás procedimientos de ese día no se envían a pendientes.
+            dias_con_pre_cx = set()
             if cols_pre_cx and "CC" in self.df_rel_cirugia.columns:
-                pacientes_con_pre_cx = set(
-                    self.df_rel_cirugia.loc[
-                        self.df_rel_cirugia["COLUMNA"].astype(str).isin(cols_pre_cx),
-                        "CC",
-                    ].dropna().astype(str)
+                rel_facturada = self.df_rel_cirugia.loc[
+                    self.df_rel_cirugia["_CLAVE_FECHA"].astype(str).isin(cols_pre_cx)
+                ]
+                dias_con_pre_cx = set(
+                    rel_facturada["CC"].astype(str) + "|" + rel_facturada["FECHA"].astype(str)
                 )
 
-            pend_cx = self.df_rel_cirugia[
-                ~self.df_rel_cirugia["CC"].astype(str).isin(pacientes_con_pre_cx)
-            ].copy()
+            clave_dia = (
+                self.df_rel_cirugia["CC"].astype(str) + "|" + self.df_rel_cirugia["FECHA"].astype(str)
+            )
+            pend_cx = self.df_rel_cirugia[~clave_dia.isin(dias_con_pre_cx)].copy()
 
         cols_pre_inter = set()
         if not self.df_pre_inter.empty:
@@ -1253,6 +1283,13 @@ class NeurocirugiaVistos(BaseVistos):
                 "COLUMNA": pend_int["COLUMNA"].values,
                 "OBSERVACION": [""] * len(pend_int),
             })
+
+        # CONSULTA EXTERNA es opcional: si la hoja no existe o no trae pacientes,
+        # no hay pendientes de consulta (antes esto se caía con el error 'FECHA').
+        if pend_cons.empty:
+            pend_cons = pd.DataFrame(
+                columns=["FECHA", "CC", "NOMBRE", "EPS_NORM", "CODIGO_NORM", "PROCEDIMIENTO_NORM", "COLUMNA"]
+            )
 
         out_cons = pd.DataFrame({
             "TIPO": ["CONSULTA EXTERNA"] * len(pend_cons),
@@ -1326,6 +1363,9 @@ class NeurocirugiaVistos(BaseVistos):
 
             if self.OUT_PEND in wb.sheetnames:
                 self._format_pendientes_sheet(wb[self.OUT_PEND])
+
+            # La hoja original de Hosvital (Sheet0) va primero y sin modificar.
+            copiar_hoja_original(wb, self.input_path, self.sheet_main_name)
   
 
     def _load_sheet(self, sheet_name):
@@ -1359,6 +1399,7 @@ class NeurocirugiaVistos(BaseVistos):
         col_proc = self._required_col(out.columns.tolist(), ["PROCEDIMIENTO"])
         col_obs = self._find_matching_column(out.columns.tolist(), ["OBSERVACIONES", "OBSERVACION"])
 
+        out["_FECHA_ATENCION_ORIGINAL"] = out[col_fecha]
         if col_fecha_servicio:
             out["FECHA"] = out[col_fecha_servicio].map(
                 self._format_date
@@ -1374,8 +1415,27 @@ class NeurocirugiaVistos(BaseVistos):
         out["PROCEDIMIENTO_NORM"] = out[col_proc].map(self._safe_str).str.upper().str.strip()
         out["OBSERVACIONES_NORM"] = out[col_obs].map(self._safe_str).str.upper().str.strip() if col_obs else ""
         out["COLUMNA"] = out["CC"] + out["CODIGO_NORM"]
+        out["_CLAVE_FECHA"] = out["COLUMNA"] + "|" + out["FECHA"]
 
         out = out[(out["CC"] != "") & (out["CODIGO_NORM"] != "")].copy()
+
+        # Si el médico marca CANTIDAD #2 y además repite la línea del mismo procedimiento
+        # (misma cédula, código y fecha), la marca ya representa las dos unidades: se deja
+        # una sola línea. Si no, la línea repetida se pagaría como una tercera unidad.
+        marcada = out["OBSERVACIONES_NORM"].astype(str).str.contains(
+            r"CANTIDAD\s*#?\s*2", na=False, regex=True
+        )
+        grupo = out["CC"] + "|" + out["CODIGO_NORM"] + "|" + out["FECHA"]
+        sobrantes = []
+        for _, idxs in out.groupby(grupo).groups.items():
+            idxs = list(idxs)
+            if len(idxs) < 2 or not marcada.loc[idxs].any():
+                continue
+            conservar = next(i for i in idxs if marcada.loc[i])
+            sobrantes.extend(i for i in idxs if i != conservar)
+        if sobrantes:
+            out = out.drop(index=sobrantes)
+
         return out.reset_index(drop=True)
 
     def _normalize_relacion_inter(self, df):
@@ -1389,6 +1449,7 @@ class NeurocirugiaVistos(BaseVistos):
         col_cod = self._required_col(out.columns.tolist(), ["CODIGO"])
         col_proc = self._required_col(out.columns.tolist(), ["PROCEDIMIENTO"])
 
+        out["_FECHA_ATENCION_ORIGINAL"] = out[col_fecha]
         out["FECHA"] = out[col_fecha].map(self._format_date)
         out["CC"] = out[col_cc].map(self._normalize_id)
         out["NOMBRE"] = out[col_nom].map(self._normalize_name)
@@ -1409,6 +1470,7 @@ class NeurocirugiaVistos(BaseVistos):
         col_nom = self._required_col(out.columns.tolist(), ["NOMBRES Y APELLIDOS", "NOMBRE"])
         col_eps = self._required_col(out.columns.tolist(), ["EPS"])
 
+        out["_FECHA_ATENCION_ORIGINAL"] = out[col_fecha]
         out["FECHA"] = out[col_fecha].map(self._format_date)
         out["CC"] = out[col_cc].map(self._normalize_id)
         out["NOMBRE"] = out[col_nom].map(self._normalize_name)
@@ -1642,6 +1704,33 @@ class NeurocirugiaVistos(BaseVistos):
         if not col:
             raise ValueError(f"No se encontró ninguna de las columnas requeridas: {aliases}")
         return col
+
+    def _asegurar_fecha_atencion(self, df):
+        """Garantiza la columna FECHA ATENCION en las hojas de salida.
+
+        Si la relación del médico trae esa fecha con otro encabezado (por ejemplo "FECHA",
+        que el sistema reemplaza por una fecha normalizada), se recupera el valor original.
+        Esta columna nunca debe desaparecer de CIRUGIA, INTERCONSULTAS ni CONSULTA EXTERNA.
+        """
+        if self._find_matching_column(df.columns.tolist(), ["FECHA ATENCION"]):
+            return False
+        if "_FECHA_ATENCION_ORIGINAL" in df.columns:
+            df["FECHA ATENCION"] = df["_FECHA_ATENCION_ORIGINAL"]
+            return True
+        return False
+
+    def _ubicar_fecha_atencion(self, columnas):
+        """Pone FECHA ATENCION justo después de N° (o de primera) si se agregó al final."""
+        if "FECHA ATENCION" not in columnas:
+            return columnas
+        columnas = [c for c in columnas if c != "FECHA ATENCION"]
+        pos = 0
+        for i, c in enumerate(columnas):
+            if str(c).strip().upper() in {"N°", "N", "N°."}:
+                pos = i + 1
+                break
+        columnas.insert(pos, "FECHA ATENCION")
+        return columnas
 
     def _find_matching_column(self, columns, aliases):
         normalized = {self._clean_col_name(c).upper(): c for c in columns}

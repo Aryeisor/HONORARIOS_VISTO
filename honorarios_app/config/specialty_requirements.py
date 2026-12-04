@@ -84,6 +84,11 @@ SPECIALTY_REQUIREMENTS: dict[str, dict[str, Any]] = {
                 "label": "HOSVIREPORT",
                 "value": "HOSVIREPORT",
             },
+            {
+                "type": "contains_all",
+                "label": "CONSULTA EXTERNA",
+                "parts": ["consulta", "externa"],
+            },
         ],
         "notes": [
             "El código busca primero 'SHEET0' o 'SHEET(0)'.",
@@ -382,4 +387,4 @@ def describe_rule(rule: dict[str, Any]) -> str:
         return f"{label}: hoja CIRUGIA o alias mensual como ENE26/FEB26"
     if rule_type == "workbook_not_empty":
         return f"{label}: el archivo debe contener al menos una hoja"
-    return label
+    return label
