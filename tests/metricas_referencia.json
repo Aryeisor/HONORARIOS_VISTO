@@ -1,0 +1,145 @@
+{
+ "Nefrologia": {
+  "registros": 217,
+  "no_facturables": 237,
+  "hojas_generadas": [
+   "SIN NOMBRE",
+   "AMARILLO",
+   "DUPLICADOS",
+   "ANULADOS",
+   "sheet(2)",
+   "PRE",
+   "PENDIENTES X FACT",
+   "RELACION MEDICO"
+  ],
+  "summary_sin_rutas": [
+   "Especialidad: Nefrología",
+   "Registros procesados: 217",
+   "No facturables: 237",
+   "Hojas generadas: SIN NOMBRE, AMARILLO, DUPLICADOS, ANULADOS, sheet(2), PRE, PENDIENTES X FACT, RELACION MEDICO",
+   "Registros PRE: 216",
+   "Pendientes por facturar: 237",
+   "Estado: Finalizado correctamente"
+  ]
+ },
+ "Neumologia": {
+  "registros": 26,
+  "no_facturables": 84,
+  "hojas_generadas": [
+   "SIN NOMBRE",
+   "DUPLICADOS",
+   "ANULADOS",
+   "sheet(2)",
+   "PRE",
+   "PENDIENTES X FACT",
+   "OBSERVACION",
+   "RELACION MEDICO"
+  ],
+  "summary_sin_rutas": [
+   "Especialidad: Neumología",
+   "Registros procesados: 26",
+   "No facturables: 84",
+   "Hojas generadas: SIN NOMBRE, DUPLICADOS, ANULADOS, sheet(2), PRE, PENDIENTES X FACT, OBSERVACION, RELACION MEDICO",
+   "Registros PRE: 17",
+   "Pendientes por facturar: 59",
+   "Registros OBSERVACION: 25",
+   "Estado: Finalizado correctamente"
+  ]
+ },
+ "Neurocirugia": {
+  "registros": 14,
+  "no_facturables": 12,
+  "hojas_generadas": [
+   "DUPLICADOS",
+   "ANULADOS",
+   "sheet(2)",
+   "HOSVIREPORT",
+   "PRE CIRUGIA",
+   "CIRUGIA",
+   "PRE INTERCONSULTAS",
+   "INTERCONSULTAS Y EVOLUCIONES",
+   "PENDIENTES X FACT"
+  ],
+  "summary_sin_rutas": [
+   "Especialidad: Neurocirugía",
+   "Registros procesados: 14",
+   "No facturables: 12",
+   "Hojas generadas: DUPLICADOS, ANULADOS, sheet(2), HOSVIREPORT, PRE CIRUGIA, CIRUGIA, PRE INTERCONSULTAS, INTERCONSULTAS Y EVOLUCIONES, PENDIENTES X FACT",
+   "Estado: Finalizado correctamente"
+  ]
+ },
+ "NeurocirugiaMarzo": {
+  "registros": 100,
+  "no_facturables": 60,
+  "hojas_generadas": [
+   "DUPLICADOS",
+   "ANULADOS",
+   "sheet(2)",
+   "HOSVIREPORT",
+   "PRE CIRUGIA",
+   "CIRUGIA",
+   "PRE INTERCONSULTAS",
+   "INTERCONSULTAS Y EVOLUCIONES",
+   "PENDIENTES X FACT"
+  ],
+  "summary_sin_rutas": [
+   "Especialidad: Neurocirugía",
+   "Registros procesados: 100",
+   "No facturables: 60",
+   "Hojas generadas: DUPLICADOS, ANULADOS, sheet(2), HOSVIREPORT, PRE CIRUGIA, CIRUGIA, PRE INTERCONSULTAS, INTERCONSULTAS Y EVOLUCIONES, PENDIENTES X FACT",
+   "Estado: Finalizado correctamente"
+  ]
+ },
+ "Pediatria": {
+  "registros": 8,
+  "no_facturables": 0,
+  "hojas_generadas": [
+   "sheet(2)",
+   "DUPLICADOS",
+   "ANULADOS",
+   "PRE PROCEDIMIENTOS AGO26",
+   "COMPROBANTE",
+   "PROCEDIMIENTOS AGO26",
+   "PRE CONSULTAS AGO26",
+   "CONSULTA AGO26",
+   "PRE INTERCONSULTAS AGO26",
+   "INTERCONSULTAS AGO26",
+   "PENDIENTES X FACT"
+  ],
+  "summary_sin_rutas": [
+   "Especialidad: Pediatría",
+   "Registros procesados: 8",
+   "No facturables: 0",
+   "Hojas generadas: sheet(2), DUPLICADOS, ANULADOS, PRE PROCEDIMIENTOS AGO26, COMPROBANTE, PROCEDIMIENTOS AGO26, PRE CONSULTAS AGO26, CONSULTA AGO26, PRE INTERCONSULTAS AGO26, INTERCONSULTAS AGO26, PENDIENTES X FACT",
+   "Estado: Finalizado correctamente"
+  ]
+ },
+ "Urology": {
+  "registros": 12,
+  "no_facturables": 0,
+  "hojas_generadas": [
+   "ANULADOS",
+   "DUPLICADOS",
+   "PRE UROLOGY",
+   "COMPROBANTE",
+   "CIRUGIA",
+   "PRE CIRUGIA",
+   "INTERCONSULTA",
+   "PRE INTERCONSULTAS",
+   "SEGUIMIENTO",
+   "PRE SEGUIMIENTO",
+   "CONSULTA EXTERNA",
+   "PRE CONSULTA EXTERNA",
+   "PENDIENTES X FACT",
+   "TOTAL"
+  ],
+  "summary_sin_rutas": [
+   "Especialidad: Urology",
+   "Registros procesados: 12",
+   "No facturables: 0",
+   "Hojas generadas: ANULADOS, DUPLICADOS, PRE UROLOGY, COMPROBANTE, CIRUGIA, PRE CIRUGIA, INTERCONSULTA, PRE INTERCONSULTAS, SEGUIMIENTO, PRE SEGUIMIENTO, CONSULTA EXTERNA, PRE CONSULTA EXTERNA, PENDIENTES X FACT, TOTAL",
+   "Pendientes por facturar: 28",
+   "Estado: Finalizado correctamente"
+  ]
+ }
+}

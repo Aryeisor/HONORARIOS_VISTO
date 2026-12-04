@@ -1,3 +1,4 @@
+from pathlib import Path
 import os
 import re
 from datetime import datetime, timedelta
@@ -5,7 +6,6 @@ from datetime import datetime, timedelta
 import pandas as pd
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
-from honorarios_app.core.hoja_original import copiar_hoja_original
 from honorarios_app.specialties.base_vistos import BaseVistos
 
 
@@ -1364,7 +1364,7 @@ class NeurocirugiaVistos(BaseVistos):
                 self._format_pendientes_sheet(wb[self.OUT_PEND])
 
             # La hoja original de Hosvital (Sheet0) va primero y sin modificar.
-            copiar_hoja_original(wb, self.input_path, self.sheet_main_name)
+            self._agregar_hoja_original(wb)
   
 
     def _load_sheet(self, sheet_name):
@@ -2141,3 +2141,40 @@ class NeurocirugiaVistos(BaseVistos):
         for col in ws.columns:
             length = max(len(self._safe_str(c.value)) for c in col)
             ws.column_dimensions[col[0].column_letter].width = min(max(length + 2, 12), 35)
+
+    # =========================================================
+    # RESUMEN PARA LA PANTALLA
+    # =========================================================
+
+    def resumen_metricas(
+        self,
+        output_file: str,
+    ) -> dict:
+        registros = len(self.df_sheet2) if hasattr(self, "df_sheet2") else 0
+
+        # "No facturables" en Neurocirugía = lo que el médico relacionó y no aparece facturado
+        # (filas de PENDIENTES X FACT). Antes se buscaba una observación que nunca se llenaba y daba siempre 0.
+        no_fact = 0
+        if hasattr(self, "df_pendientes") and self.df_pendientes is not None:
+            no_fact = int(len(self.df_pendientes))
+
+        hojas_generadas = [
+            "DUPLICADOS",
+            "ANULADOS",
+            "sheet(2)",
+            "PRE CIRUGIA",
+            "CIRUGIA",
+            "PRE INTERCONSULTAS",
+            "INTERCONSULTAS Y EVOLUCIONES",
+            "PENDIENTES X FACT",
+        ]
+
+        if hasattr(self, "df_hosvi") and not self.df_hosvi.empty:
+            hojas_generadas.insert(3, "HOSVIREPORT")
+
+        return {
+            "registros": registros,
+            "no_facturables": no_fact,
+            "hojas_generadas": hojas_generadas,
+            "output_file_name": Path(output_file).name,
+        }

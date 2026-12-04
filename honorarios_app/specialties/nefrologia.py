@@ -1,5 +1,6 @@
 # honorarios_app/specialties/nefrologia.py
 
+from pathlib import Path
 import re
 from datetime import datetime
 
@@ -541,6 +542,9 @@ class NefrologiaVistos(BaseRelacionDiaria):
                 ws = workbook[sheet_name]
                 self._apply_pro_style(ws)
 
+            # La hoja original de Hosvital (Sheet0) va primero y sin modificar.
+            self._agregar_hoja_original(workbook)
+
     # =========================================================
     # HELPERS
     # =========================================================
@@ -732,3 +736,37 @@ class NefrologiaVistos(BaseRelacionDiaria):
             txt = txt[:-2]
         txt = re.sub(r"[^0-9A-Za-z]", "", txt)
         return txt.strip()
+
+    # =========================================================
+    # RESUMEN PARA LA PANTALLA
+    # =========================================================
+
+    def resumen_metricas(
+        self,
+        output_file: str,
+    ) -> dict:
+        registros = len(self.df_sheet2) if hasattr(self, "df_sheet2") else 0
+        pendientes_count = len(self.df_pendientes) if hasattr(self, "df_pendientes") and self.df_pendientes is not None else 0
+        pre_count = 0
+        if hasattr(self, "df_pre") and self.df_pre is not None and not self.df_pre.empty:
+            pre_count = max(len(self.df_pre) - 1, 0)
+
+        hojas_generadas = [
+            "SIN NOMBRE",
+            "AMARILLO",
+            "DUPLICADOS",
+            "ANULADOS",
+            "sheet(2)",
+            "PRE",
+            "PENDIENTES X FACT",
+            "RELACION MEDICO",
+        ]
+
+        return {
+            "registros": registros,
+            "no_facturables": pendientes_count,
+            "hojas_generadas": hojas_generadas,
+            "output_file_name": Path(output_file).name,
+            "pre_count": pre_count,
+            "pendientes_count": pendientes_count,
+        }
