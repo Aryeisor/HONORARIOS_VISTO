@@ -21,7 +21,7 @@ class NefrologiaVistos(BaseRelacionDiaria):
     SHEET_PENDIENTES = "PENDIENTES X FACT"
     SHEET_RELACION_OUT = "RELACION MEDICO"
 
-    VALOR_BASE = 37000
+    NOMBRE_TARIFAS = "Nefrología"
 
     def __init__(self, input_path, output_path, progress_cb=None):
         super().__init__(input_path, output_path, progress_cb)
@@ -392,7 +392,7 @@ class NefrologiaVistos(BaseRelacionDiaria):
                 "IDENTIFICACION PACIENTE": merged["_id"],
                 "No Fact": merged.get(factura_col, ""),
                 "FECHA": merged.get(fecha_col, ""),
-                "VALOR": self.VALOR_BASE,
+                "VALOR": self._valor_fijo("VALOR_BASE"),
             }
         )
 
@@ -586,6 +586,46 @@ class NefrologiaVistos(BaseRelacionDiaria):
         year = re.search(r"20\d{2}", txt)
         self.year = int(year.group()) if year else datetime.now().year
         self.month = datetime.now().month
+
+        # Mes liquidado: el de las fechas de la relación del médico; si no hay fechas
+        # legibles, el nombre del mes en el título; si tampoco, el mes actual (como antes).
+        periodo = self._periodo_desde_fechas_relacion() or self._periodo_desde_titulo(txt)
+        if periodo:
+            self.year, self.month = periodo
+
+    _MESES_TITULO = {
+        "ENERO": 1, "FEBRERO": 2, "MARZO": 3, "ABRIL": 4, "MAYO": 5, "JUNIO": 6,
+        "JULIO": 7, "AGOSTO": 8, "SEPTIEMBRE": 9, "SETIEMBRE": 9, "OCTUBRE": 10,
+        "NOVIEMBRE": 11, "DICIEMBRE": 12,
+    }
+
+    def _periodo_desde_fechas_relacion(self):
+        """(año, mes) más frecuente en la columna FECHA de la relación, o None."""
+        df = self.df_relacion
+        if df is None or df.empty:
+            return None
+        fila = self._find_relacion_header_row(df)
+        columnas = [
+            i for i, valor in enumerate(df.iloc[fila].tolist())
+            if "FECHA" in str(valor).upper()
+        ]
+        if not columnas:
+            return None
+        valores = df.iloc[fila + 1 :, columnas[0]]
+        fechas = pd.to_datetime(valores, errors="coerce", dayfirst=True).dropna()
+        if fechas.empty:
+            return None
+        periodos = fechas.dt.year * 100 + fechas.dt.month
+        mas_frecuente = int(periodos.value_counts().idxmax())
+        return mas_frecuente // 100, mas_frecuente % 100
+
+    def _periodo_desde_titulo(self, texto):
+        """(año, mes) leído de un título como "NEFROLOGIA OCTUBRE-2026", o None."""
+        mes = next((n for nombre, n in self._MESES_TITULO.items() if re.search(rf"\b{nombre}\b", texto)), None)
+        anio = re.search(r"20\d{2}", texto)
+        if mes is None or anio is None:
+            return None
+        return int(anio.group()), mes
 
     def _build_date_for_day(self, d):
         return pd.Timestamp(self.year, self.month, d)

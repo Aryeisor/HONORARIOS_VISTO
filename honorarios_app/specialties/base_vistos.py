@@ -2,6 +2,7 @@
 
 import re
 from abc import ABC, abstractmethod
+from datetime import date
 
 import pandas as pd
 
@@ -14,7 +15,11 @@ class BaseVistos(ABC):
     Define el flujo general del procesamiento.
     """
 
+    # Nombre de la especialidad en la base de tarifas (None = no usa valores fijos).
+    NOMBRE_TARIFAS = None
+
     def __init__(self, input_path, output_path, progress_cb=None):
+        self._almacen_tarifas = None
         self.input_path = input_path
         self.output_path = output_path
         self.progress_cb = progress_cb
@@ -116,6 +121,42 @@ class BaseVistos(ABC):
     # =========================================================
     # UTILIDADES COMUNES
     # =========================================================
+
+    # =========================================================
+    # TARIFAS FIJAS (base local)
+    # =========================================================
+
+    def _fecha_tarifa(self):
+        """Fecha con la que se busca la tarifa: el mes liquidado, o hoy si no se conoce."""
+        try:
+            return date(int(self.year), int(self.month), 1)
+        except (AttributeError, TypeError, ValueError):
+            return date.today()
+
+    def _valor_fijo(self, codigo):
+        """Valor fijo vigente (p. ej. VALOR_BASE) leído de la base local de tarifas.
+
+        Si la base no se puede leer o no tiene ese código, usa el valor inicial
+        que traía el sistema y deja constancia en el log.
+        """
+        from honorarios_app.core import tarifas_iniciales as ini
+
+        valor = None
+        try:
+            if self._almacen_tarifas is None:
+                from honorarios_app.core.tarifas import AlmacenTarifas
+
+                self._almacen_tarifas = AlmacenTarifas()
+                ini.sembrar_valores_fijos(self._almacen_tarifas)
+            valor = self._almacen_tarifas.valor(self.NOMBRE_TARIFAS, codigo, self._fecha_tarifa())
+        except Exception as exc:  # noqa: BLE001 - la liquidación no debe caerse por la base
+            self._log(f"No se pudo leer la base de tarifas ({exc}).")
+        if valor is None:
+            valor = ini.VALORES_FIJOS[(self.NOMBRE_TARIFAS, codigo)][1]
+            self._log(f"Se usó el valor inicial de {codigo} ({valor:,.0f}) porque la base de tarifas no lo entregó.")
+        # Un valor entero se entrega como entero (igual que cuando estaba en el código).
+        valor = float(valor)
+        return int(valor) if valor.is_integer() else valor
 
     def _log(self, msg):
         if self.progress_cb:
