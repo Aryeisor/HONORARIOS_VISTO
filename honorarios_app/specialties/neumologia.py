@@ -22,7 +22,7 @@ class NeumologiaVistos(BaseRelacionDiaria):
     SHEET_PENDIENTES = "PENDIENTES X FACT"
     SHEET_OBSERVACION = "OBSERVACION"
 
-    VALOR_BASE = 44000
+    NOMBRE_TARIFAS = "Neumología"
 
     def __init__(self, input_path, output_path, progress_cb=None):
         super().__init__(input_path, output_path, progress_cb)
@@ -494,7 +494,7 @@ class NeumologiaVistos(BaseRelacionDiaria):
                 "IDENTIFICACION PACIENTE": matched["_id_norm"],
                 "No Fact": matched["_BASE_NO_FACT"],
                 "FECHA": pd.to_datetime(matched["_BASE_FECHA"], errors="coerce").dt.date,
-                "VALOR": self.VALOR_BASE,
+                "VALOR": self._valor_fijo("VALOR_BASE"),
             }
         )
 

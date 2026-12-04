@@ -53,7 +53,7 @@ class PediatriaVistos(BaseVistos):
     PROC_PRIMERA = "890238"
     PROC_CONTROL = "890338"
     PROC_INTERCONS = "890438"
-    PREPAGADA_VALOR = 76755.0
+    NOMBRE_TARIFAS = "Pediatría"
     POSTOP_DIAS = 15
 
     PROCEDURE_VIA_PATTERNS = [
@@ -490,7 +490,7 @@ class PediatriaVistos(BaseVistos):
             is_prepagada = prepagada != ""
             if is_prepagada:
                 code = self.PROC_CONTROL if control else self.PROC_PRIMERA
-                valor = self.PREPAGADA_VALOR
+                valor = float(self._valor_fijo("PREPAGADA"))
             elif control:
                 code = self.PROC_CONTROL
                 valor = self._tarifa_value(code)
