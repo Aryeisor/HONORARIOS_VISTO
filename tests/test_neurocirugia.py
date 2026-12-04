@@ -179,12 +179,13 @@ def test_pendientes_de_cirugia_son_los_dias_sin_nada_facturado(tmp_path):
     assert not set(filas[5].astype(int)) & {22201, 24203}
 
 
-def test_pre_interconsultas_se_genera_con_codigos_leidos_como_numero(tmp_path):
-    """Marzo: Excel lee la columna de códigos como número (890473.0) y PRE INTERCONSULTAS salía vacía,
-    con INTERCONSULTAS en cero. Debe generarse con los pacientes facturados y vistos."""
-    resultado, salida = liquidar("Neurocirugía", "NeurocirugiaMarzo", tmp_path)
-    assert resultado.success, resultado.error
-    pre = pd.read_excel(salida, sheet_name="PRE INTERCONSULTAS")
-    assert len(pre) > 0
-    inter = pd.read_excel(salida, sheet_name="INTERCONSULTAS Y EVOLUCIONES")
-    assert (inter["VALOR BRUTO 100%"] > 0).any()
+def test_neurocirugia_septiembre_igual_a_la_referencia(tmp_path):
+    from tests.ayuda_liquidacion import verificar_contra_referencia
+
+    verificar_contra_referencia("Neurocirugía", "Neurocirugia", tmp_path)
+
+
+def test_neurocirugia_marzo_igual_a_la_referencia(tmp_path):
+    from tests.ayuda_liquidacion import verificar_contra_referencia
+
+    verificar_contra_referencia("Neurocirugía", "NeurocirugiaMarzo", tmp_path)
