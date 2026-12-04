@@ -1813,12 +1813,6 @@ class UrologyVistos(BaseVistos):
             # La hoja original de Hosvital (Sheet0) va primero y sin modificar.
             copiar_hoja_original(wb, self.input_path, self.sheet_main_name)
 
-    def _prepare_output_df(self, df: Optional[pd.DataFrame]) -> pd.DataFrame:
-        if df is None or df.empty:
-            return pd.DataFrame()
-        cols = [c for c in df.columns if not str(c).startswith("_")]
-        return df[cols].copy()
-
     def _build_pre_export(
             self,
             df: pd.DataFrame

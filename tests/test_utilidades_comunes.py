@@ -152,3 +152,27 @@ def test_sin_nombre_igual_que_antes(clase):
     obj.colmap_main = {"identificacion": "ID", "nombre": "NOMBRE"}
     obj.process_sin_nombre()
     assert list(obj.df_sin_nombre["_source_row_id"]) == [1, 2, 3, 4]
+
+
+# ---------------------------------------------------------------- Fase 2C: preparar tablas para Excel
+def _antes_prepare_neumo(df):
+    if df is None or df.empty:
+        return pd.DataFrame()
+    cols = [c for c in df.columns if c != "_NO_VISTO" and not str(c).startswith("_")]
+    return df[cols].copy()
+
+
+def _antes_clean_neuro(df):
+    if df is None or df.empty:
+        return pd.DataFrame()
+    return df[[c for c in df.columns if not str(c).startswith("_")]]
+
+
+@pytest.mark.parametrize("clase", [NeumologiaVistos, UrologyVistos, NeurocirugiaVistos])
+def test_preparar_tabla_para_excel_igual_que_antes(clase):
+    obj = _crear(clase)
+    tabla = pd.DataFrame({"A": [1, 2], "_NO_VISTO": [True, False], "_x": [0, 0], "FECHA": ["a", "b"], "NO_VISTO": [1, 2]})
+    for entrada in (tabla, pd.DataFrame(), None):
+        esperado = _antes_clean_neuro(entrada) if clase is NeurocirugiaVistos else _antes_prepare_neumo(entrada)
+        pd.testing.assert_frame_equal(obj._prepare_output_df(entrada), esperado)
+        pd.testing.assert_frame_equal(obj._clean(entrada), esperado)
