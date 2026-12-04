@@ -93,6 +93,7 @@ class AppController:
         self.view.set_estado("Especialidad seleccionada")
 
         self.actualizar_nombre_salida_automatico()
+        self.revisar_archivo_automatico()
 
     def seleccionar_archivo(self) -> None:
         ruta = filedialog.askopenfilename(
@@ -111,6 +112,7 @@ class AppController:
         self.view.set_estado("Archivo cargado")
         self.view.set_progreso(5, "Archivo seleccionado")
         self.actualizar_nombre_salida_automatico()
+        self.revisar_archivo_automatico()
 
     def seleccionar_carpeta_salida(self) -> None:
         ruta = filedialog.askdirectory(title="Seleccionar carpeta de salida")
@@ -125,78 +127,40 @@ class AppController:
     # =============================
     # VALIDACIONES
     # =============================
-    def validar_archivo(self) -> None:
+    def revisar_archivo_automatico(self) -> None:
+        """Revisa el archivo elegido (hojas obligatorias) y deja el resultado bajo el archivo."""
         especialidad = self.view.get_especialidad()
         archivo = self.view.get_archivo()
 
-        if not especialidad:
-            self.view.mostrar_error("Debes seleccionar una especialidad.")
-            return
-
-        if not archivo:
-            self.view.mostrar_error("Debes seleccionar un archivo Excel.")
+        if not especialidad or not archivo:
+            self.view.set_revision("info", "")
             return
 
         if not Path(archivo).exists():
-            self.view.mostrar_error("El archivo seleccionado no existe.")
+            self.view.set_revision("error", "El archivo elegido no existe. Elígelo de nuevo.")
             return
-
-        self.view.log("Iniciando validación del archivo según especialidad...", "info")
-        self.view.set_estado("Validando archivo")
-        self.view.set_progreso(10, "Leyendo hojas del archivo")
 
         try:
             result = validate_input_file_for_specialty(especialidad, archivo)
-        except Exception as exc:
-            self.view.set_estado("Error en validación")
-            self.view.log(f"Error validando archivo: {exc}", "error")
-            self.view.mostrar_error(
-                "No fue posible validar el archivo.\n\n"
-                f"Detalle: {exc}"
+        except Exception as exc:  # noqa: BLE001 - un archivo dañado no debe cerrar la ventana
+            self.view.log(f"No se pudo revisar el archivo: {exc}", "error")
+            self.view.set_revision(
+                "error",
+                f"No se pudo revisar el archivo. Verifica que sea un Excel válido. Detalle: {exc}",
             )
             return
 
-        self.view.set_progreso(100, "Validación completada")
-
-        detected = result.get("detected_sheets", [])
         missing = result.get("missing_required", [])
-
-        self.view.log(
-            f"Hojas detectadas en el archivo: {', '.join(detected) if detected else 'Ninguna'}",
-            "info",
-        )
-
         if result.get("success"):
-            self.view.set_estado("Archivo validado")
-            self.view.log("El archivo cumple con las hojas obligatorias.", "ok")
-
-            optional_results = result.get("optional_results", [])
-            for item in optional_results:
-                if item.get("matched"):
-                    self.view.log(
-                        f"Hoja opcional encontrada: {item.get('label')}",
-                        "ok",
-                    )
-
-            mensaje = (
-                f"La validación para '{especialidad}' fue exitosa.\n\n"
-                "El archivo contiene las hojas obligatorias requeridas."
-            )
-            self.view.mostrar_info("Validación exitosa", mensaje)
+            self.view.log("Revisión del archivo: cumple con las hojas obligatorias.", "ok")
+            self.view.set_revision("ok", "Revisado: estructura correcta, listo para liquidar.")
             return
 
-        self.view.set_estado("Archivo inválido")
-        self.view.log(
-            f"Faltan hojas obligatorias: {', '.join(missing)}",
-            "warn",
+        self.view.log(f"Revisión del archivo: faltan hojas obligatorias: {', '.join(missing)}", "warn")
+        self.view.set_revision(
+            "error",
+            f"Faltan hojas obligatorias para {especialidad}: " + ", ".join(missing) + ".",
         )
-
-        mensaje = (
-            f"El archivo NO cumple con las hojas obligatorias para '{especialidad}'.\n\n"
-            "Faltan:\n"
-            + "\n".join(f"• {item}" for item in missing)
-        )
-        self.view.mostrar_error(mensaje)
 
     def validar_especialidad(self) -> None:
         especialidad = self.view.get_especialidad()
@@ -360,184 +324,6 @@ class AppController:
             mensaje += "\n\nAtención:\n" + "\n".join(result.avisos)
         self.view.mostrar_info("Proceso completado", mensaje)
 
-    def simular_procesamiento(self) -> None:
-        especialidad = self.view.get_especialidad()
-        archivo = self.view.get_archivo()
-
-        if not especialidad:
-            self.view.mostrar_error("Debes seleccionar una especialidad.")
-            return
-
-        if not archivo:
-            self.view.mostrar_error("Debes seleccionar un archivo Excel.")
-            return
-
-        if not Path(archivo).exists():
-            self.view.mostrar_error("El archivo seleccionado no existe.")
-            return
-
-        self.view.log("Iniciando simulación del proceso...", "info")
-        self.view.set_estado("Simulando")
-        self.view.set_progreso(15, "Analizando archivo sin generar salida")
-
-        try:
-            result = validate_input_file_for_specialty(especialidad, archivo)
-        except Exception as exc:
-            self.view.set_estado("Error en simulación")
-            self.view.log(f"Error simulando procesamiento: {exc}", "error")
-            self.view.mostrar_error(
-                "No fue posible simular el procesamiento.\n\n"
-                f"Detalle: {exc}"
-            )
-            return
-
-        detected = result.get("detected_sheets", [])
-        missing = result.get("missing_required", [])
-        success = result.get("success", False)
-
-        self.view.set_progreso(100, "Simulación completada")
-        self.view.set_estado("Simulación completada")
-
-        mensaje = [
-            f"Especialidad: {especialidad}",
-            f"Archivo: {archivo}",
-            "",
-            f"Hojas detectadas: {', '.join(detected) if detected else 'Ninguna'}",
-        ]
-
-        if success:
-            mensaje.append("Resultado de simulación: El archivo cumple para ser procesado.")
-        else:
-            mensaje.append("Resultado de simulación: El archivo no está listo para procesarse.")
-            if missing:
-                mensaje.append("")
-                mensaje.append("Hojas faltantes:")
-                mensaje.extend([f"• {item}" for item in missing])
-
-        self.view.log("Simulación completada. No se generó archivo de salida.", "ok")
-        self.view.mostrar_info("Simulación del procesamiento", "\n".join(mensaje))
-
-    # =============================
-    # FUNCIONES DE APOYO
-    # =============================
-    def diagnosticar_archivo(self) -> None:
-        especialidad = self.view.get_especialidad()
-        archivo = self.view.get_archivo()
-
-        if not especialidad:
-            self.view.mostrar_error("Debes seleccionar una especialidad.")
-            return
-
-        if not archivo:
-            self.view.mostrar_error("Debes seleccionar un archivo Excel.")
-            return
-
-        try:
-            result = validate_input_file_for_specialty(especialidad, archivo)
-        except Exception as exc:
-            self.view.log(f"Error en diagnóstico del archivo: {exc}", "error")
-            self.view.mostrar_error(
-                "No fue posible ejecutar el diagnóstico del archivo.\n\n"
-                f"Detalle: {exc}"
-            )
-            return
-
-        detected = result.get("detected_sheets", [])
-        missing = result.get("missing_required", [])
-        optional_results = result.get("optional_results", [])
-
-        mensaje = [
-            f"Diagnóstico del archivo para: {especialidad}",
-            "",
-            f"Hojas detectadas ({len(detected)}):",
-        ]
-
-        if detected:
-            mensaje.extend([f"• {item}" for item in detected])
-        else:
-            mensaje.append("• Ninguna")
-
-        mensaje.append("")
-
-        if missing:
-            mensaje.append("Hojas obligatorias faltantes:")
-            mensaje.extend([f"• {item}" for item in missing])
-            mensaje.append("")
-        else:
-            mensaje.append("No se detectaron hojas obligatorias faltantes.")
-            mensaje.append("")
-
-        if optional_results:
-            mensaje.append("Resultados de hojas opcionales:")
-            for item in optional_results:
-                estado = "Encontrada" if item.get("matched") else "No encontrada"
-                mensaje.append(f"• {item.get('label')}: {estado}")
-
-        self.view.log("Diagnóstico del archivo completado.", "ok")
-        self.view.mostrar_info("Diagnóstico del archivo", "\n".join(mensaje))
-
-    def ver_inconsistencias(self) -> None:
-        if not self.ultimo_resultado:
-            self.view.mostrar_info(
-                "Inconsistencias detectadas",
-                "Aún no se ha ejecutado un procesamiento para analizar inconsistencias.",
-            )
-            return
-
-        mensaje = [
-            "Resumen general de inconsistencias detectadas:",
-            "",
-            f"Especialidad: {self.ultimo_resultado.specialty}",
-            f"Médico / Grupo: {self.ultimo_resultado.doctor if self.ultimo_resultado.doctor else 'No aplica'}",
-            f"No facturables: {self.ultimo_resultado.no_facturables}",
-            "",
-            "Revisa también:",
-            "• La bitácora del sistema",
-            "• Las hojas DUPLICADOS, ANULADOS, PENDIENTES X FACT o equivalentes en el archivo generado",
-        ]
-
-        self.view.log("Se consultó el panel de inconsistencias detectadas.", "info")
-        self.view.mostrar_info("Inconsistencias detectadas", "\n".join(mensaje))
-
-    def ver_historial(self) -> None:
-        if not self.historial_procesos:
-            self.view.mostrar_info(
-                "Historial de ejecuciones",
-                "Aún no hay procesos registrados en el historial.",
-            )
-            return
-
-        lineas = ["Historial de ejecuciones recientes:", ""]
-        for idx, item in enumerate(reversed(self.historial_procesos[-10:]), start=1):
-            lineas.extend(
-                [
-                    f"{idx}. Fecha: {item['timestamp']}",
-                    f"   Especialidad: {item['specialty']}",
-                    f"   Médico / Grupo: {item['doctor'] or 'No aplica'}",
-                    f"   Registros: {item['registros']}",
-                    f"   No facturables: {item['no_facturables']}",
-                    f"   Estado: {'Correcto' if item['success'] else 'Error'}",
-                    f"   Salida: {item['output_file'] or 'No disponible'}",
-                    "",
-                ]
-            )
-
-        self.view.log("Se consultó el historial de ejecuciones.", "info")
-        self.view.mostrar_info("Historial de ejecuciones", "\n".join(lineas))
-
-    def abrir_configuracion(self) -> None:
-        mensaje = (
-            "Configuración del sistema\n\n"
-            "Esta sección está preparada para futuras mejoras.\n\n"
-            "Aquí podrás configurar, por ejemplo:\n"
-            "• rutas por defecto\n"
-            "• nombres automáticos de salida\n"
-            "• comportamiento de exportación\n"
-            "• opciones avanzadas de validación"
-        )
-        self.view.log("Se abrió la vista informativa de configuración.", "info")
-        self.view.mostrar_info("Configuración del sistema", mensaje)
-
     # =============================
     # UTILIDADES
     # =============================
@@ -554,6 +340,7 @@ class AppController:
         self.view.set_no_fact_metric(0)
         self.view.set_estado("En espera")
         self.view.set_progreso(0, "En espera")
+        self.view.set_revision("info", "")
         self.view.clear_log()
         self.view.log("Formulario reiniciado.", "ok")
 
@@ -596,21 +383,15 @@ class AppController:
 
         self.view.mostrar_error("No se encontró el último archivo generado.")
 
-    def mostrar_ayuda(self) -> None:
-        mensaje = (
-            "Guía rápida de uso del módulo:\n\n"
-            "1. Selecciona la especialidad.\n"
-            "2. Si la especialidad lo requiere, selecciona el médico o grupo.\n"
-            "3. Carga el archivo Excel de entrada.\n"
-            "4. Selecciona la carpeta de salida.\n"
-            "5. Revisa o modifica el nombre sugerido del archivo final.\n"
-            "6. Usa 'Validar reglas de la especialidad' para conocer las hojas obligatorias.\n"
-            "7. Usa 'Validar estructura del archivo' para comprobar si el Excel cumple.\n"
-            "8. Haz clic en 'Procesar archivo y generar liquidación'.\n"
-            "9. Revisa la bitácora del sistema.\n"
-            "10. Usa 'Abrir carpeta de resultados' para localizar el archivo generado."
-        )
-        self.view.mostrar_info("Ayuda rápida", mensaje)
+    def abrir_archivo(self, ruta: str) -> None:
+        """Abre un archivo generado antes (por ejemplo desde el Historial)."""
+        if not ruta:
+            self.view.mostrar_error("Esa liquidación no tiene archivo de salida.")
+            return
+        if not Path(ruta).exists():
+            self.view.mostrar_error("No se encontró el archivo. Puede que lo hayan movido o borrado.")
+            return
+        self._abrir_ruta(ruta)
 
     def mostrar_manual(self) -> None:
         posibles_nombres = [
