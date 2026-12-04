@@ -74,3 +74,6 @@ capturas
 
 # Registros de ejecución (se generan junto al .exe)
 logs/
+
+# Base local de tarifas y sus respaldos (junto al .exe): no se sube al repo
+/datos/
