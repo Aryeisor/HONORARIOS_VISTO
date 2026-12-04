@@ -20,6 +20,8 @@ class BaseVistos(ABC):
 
     def __init__(self, input_path, output_path, progress_cb=None):
         self._almacen_tarifas = None
+        # Códigos de procedimiento que se buscaron en el tarifario y no tenían tarifa.
+        self.codigos_sin_tarifa = set()
         self.input_path = input_path
         self.output_path = output_path
         self.progress_cb = progress_cb
@@ -132,6 +134,11 @@ class BaseVistos(ABC):
             return date(int(self.year), int(self.month), 1)
         except (AttributeError, TypeError, ValueError):
             return date.today()
+
+    def _registrar_sin_tarifa(self, codigo):
+        """Anota un código que no tiene tarifa (se avisa al terminar la liquidación)."""
+        if codigo:
+            self.codigos_sin_tarifa.add(str(codigo))
 
     def _obtener_almacen(self):
         """Base local de tarifas (se abre una vez por ejecución)."""

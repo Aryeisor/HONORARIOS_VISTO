@@ -342,6 +342,8 @@ class AppController:
                 "ok",
             )
         self.view.log(f"Archivo de salida: {result.output_file}", "ok")
+        for aviso in result.avisos:
+            self.view.log(aviso, "warn")
 
         self._guardar_historial(
             specialty=result.specialty,
@@ -353,10 +355,10 @@ class AppController:
             success=result.success,
         )
 
-        self.view.mostrar_info(
-            "Proceso completado",
-            "El procesamiento ha finalizado correctamente.",
-        )
+        mensaje = "El procesamiento ha finalizado correctamente."
+        if result.avisos:
+            mensaje += "\n\nAtención:\n" + "\n".join(result.avisos)
+        self.view.mostrar_info("Proceso completado", mensaje)
 
     def simular_procesamiento(self) -> None:
         especialidad = self.view.get_especialidad()

@@ -33,6 +33,7 @@ class ProcessResult:
     causa: str = ""
     detalle: str = ""
     log_file: str = ""
+    avisos: list[str] = field(default_factory=list)
 
 
 class Processor:
@@ -126,6 +127,16 @@ class Processor:
                 validation_result=validation_result,
             )
             result.log_file = str(registro.ruta) if registro.ruta else ""
+
+            sin_tarifa = sorted(getattr(processor_instance, "codigos_sin_tarifa", None) or [])
+            if sin_tarifa:
+                aviso = (
+                    f"{len(sin_tarifa)} código(s) sin tarifa en la base: {', '.join(sin_tarifa)}. "
+                    "Quedaron sin valor; pida a contratación la tarifa y cárguela antes de volver a liquidar."
+                )
+                result.avisos.append(aviso)
+                result.summary += f"\nAviso: {aviso}"
+                registro.info(f"AVISO: {aviso}")
 
             registro.info("Proceso finalizado correctamente")
             self._report(progress_callback, 100, "Proceso finalizado")
