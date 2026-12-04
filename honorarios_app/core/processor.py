@@ -12,11 +12,7 @@ from honorarios_app.config.specialty_requirements import (
 from honorarios_app.core.errores import traducir_error
 from honorarios_app.core.pasos import SeguimientoPasos
 from honorarios_app.core.registro import RegistroEjecucion
-from honorarios_app.specialties.nefrologia import NefrologiaVistos
-from honorarios_app.specialties.neumologia import NeumologiaVistos
-from honorarios_app.specialties.neurocirugia import NeurocirugiaVistos
-from honorarios_app.specialties.pediatria import PediatriaVistos
-from honorarios_app.specialties.urology import UrologyVistos
+from honorarios_app.specialties.registro import buscar_especialidad
 
 ProgressCallback = Callable[[int, str], None]
 
@@ -226,26 +222,12 @@ class Processor:
         specialty_name: str,
         doctor_name: str = "",
     ) -> type:
-        normalized = specialty_name.strip().upper()
-
-        if normalized in {"NEUROCIRUGÍA", "NEUROCIRUGIA"}:
-            return NeurocirugiaVistos
-
-        if normalized in {"PEDIATRÍA", "PEDIATRIA"}:
-            return PediatriaVistos
-
-        if normalized in {"NEFROLOGÍA", "NEFROLOGIA"}:
-            return NefrologiaVistos
-
-        if normalized in {"NEUMOLOGÍA", "NEUMOLOGIA"}:
-            return NeumologiaVistos
-
-        if normalized in {"UROLOGY", "UROLOGIA", "UROLOGÍA"}:
-            return UrologyVistos
-
-        raise NotImplementedError(
-            f"Aún no está integrada la ejecución real para la especialidad '{specialty_name}'."
-        )
+        ficha = buscar_especialidad(specialty_name)
+        if ficha is None:
+            raise NotImplementedError(
+                f"Aún no está integrada la ejecución real para la especialidad '{specialty_name}'."
+            )
+        return ficha.cargar_clase()
 
     # =============================
     # ARCHIVO DE SALIDA
