@@ -24,6 +24,7 @@ NOMBRE_BD = "tarifas.db"
 MAX_RESPALDOS = 20
 TARIFARIO_NORMAL = "NORMAL"
 TARIFARIO_COOSALUD = "COOSALUD"
+TARIFARIO_FIJO = "FIJO"  # valores únicos por especialidad (p. ej. VALOR_BASE)
 
 _ESQUEMA = """
 CREATE TABLE IF NOT EXISTS tarifas (
@@ -297,6 +298,22 @@ class AlmacenTarifas:
                 (_clave(especialidad, "La especialidad"), _clave(tarifario, "El tarifario"), dia, dia),
             ).fetchall()
         return {f["codigo"]: f["nombre"] for f in filas}
+
+    def hay_tarifas(
+        self,
+        especialidad: str,
+        tarifario: str = TARIFARIO_NORMAL,
+        excluir_codigos: Iterable[str] = (),
+    ) -> bool:
+        """True si la base tiene alguna tarifa (de cualquier fecha) para ese tarifario."""
+        excluidos = [_codigo(c) for c in excluir_codigos]
+        filtro = f" AND codigo NOT IN ({','.join('?' * len(excluidos))})" if excluidos else ""
+        with self._conectar() as con:
+            fila = con.execute(
+                "SELECT 1 FROM tarifas WHERE especialidad=? AND tarifario=?" + filtro + " LIMIT 1",
+                (_clave(especialidad, "La especialidad"), _clave(tarifario, "El tarifario"), *excluidos),
+            ).fetchone()
+        return fila is not None
 
     def historial(
         self,

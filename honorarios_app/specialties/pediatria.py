@@ -101,6 +101,7 @@ class PediatriaVistos(BaseVistos):
         self.df_auditoria_match = pd.DataFrame()
 
         self.tarifario_map: Dict[str, Dict[str, object]] = {}
+        self.tarifario_hoja: Dict[str, Dict[str, object]] = {}  # lo que trae el Excel (respaldo)
         self.hosvi_percent_map: Dict[Tuple[str, pd.Timestamp, str], float] = {}
         self.hosvi_group_map: Dict[Tuple[str, pd.Timestamp], List[float]] = {}
 
@@ -160,8 +161,6 @@ class PediatriaVistos(BaseVistos):
         missing = []
         if not self.sheet_main_name:
             missing.append("sheet0")
-        if not self.sheet_tarifario_name:
-            missing.append(self.SHEET_TARIFARIO)
         if not self.sheet_rel_cirugia_name:
             missing.append("CIRUGIA")
         if not self.sheet_rel_consulta_name:
@@ -179,8 +178,9 @@ class PediatriaVistos(BaseVistos):
         self.df_main["_source_row_id"] = range(len(self.df_main))
         self.colmap_main = self._resolve_main_columns(self.df_main.columns.tolist())
 
-        self.df_tarifario = pd.read_excel(self.input_path, sheet_name=self.sheet_tarifario_name, header=None)
-        self._parse_tarifario()
+        if self.sheet_tarifario_name:
+            self.df_tarifario = pd.read_excel(self.input_path, sheet_name=self.sheet_tarifario_name, header=None)
+            self.tarifario_hoja = self._leer_tarifario_hoja()
 
         if self.sheet_hosvi_name:
             self.df_hosvi = pd.read_excel(self.input_path, sheet_name=self.sheet_hosvi_name, header=None)
@@ -191,6 +191,7 @@ class PediatriaVistos(BaseVistos):
         self.wb = load_workbook(self.input_path, data_only=True)
         self._infer_period(sheet_names)
         self._configure_output_sheet_names()
+        self._cargar_tarifario()
 
     def _find_main_header_row(self, raw: pd.DataFrame) -> int:
         for idx in range(min(40, len(raw))):
@@ -221,7 +222,8 @@ class PediatriaVistos(BaseVistos):
             resolved[key] = col
         return resolved
 
-    def _parse_tarifario(self):
+    def _leer_tarifario_hoja(self) -> Dict[str, Dict[str, object]]:
+        """Lee el tarifario de la hoja del Excel (ya no es obligatoria: sirve de respaldo)."""
         header_idx = None
         for i in range(min(15, len(self.df_tarifario))):
             row_txt = " | ".join(self._safe_str(v).upper() for v in self.df_tarifario.iloc[i].tolist())
@@ -231,6 +233,7 @@ class PediatriaVistos(BaseVistos):
         if header_idx is None:
             raise ValueError("No se pudo identificar el encabezado del tarifario de Pediatría.")
 
+        mapa: Dict[str, Dict[str, object]] = {}
         raw = self.df_tarifario.iloc[header_idx + 1 :].copy().reset_index(drop=True)
         for _, row in raw.iterrows():
             code = self._normalize_code(row.iloc[1] if len(row) > 1 else None)
@@ -238,12 +241,28 @@ class PediatriaVistos(BaseVistos):
             valor = self._to_number(row.iloc[4] if len(row) > 4 else None)
             if not code or not desc or valor <= 0:
                 continue
+            mapa[code] = {"descripcion": desc, "valor": valor}
+        return mapa
+
+    def _cargar_tarifario(self):
+        """Arma el tarifario de la ejecución desde la base de tarifas."""
+        for code, dato in self._tarifario_desde_base(
+            self.tarifario_hoja, nombre_hoja=self.SHEET_TARIFARIO
+        ).items():
             self.tarifario_map[code] = {
                 "codigo": code,
-                "descripcion": desc,
-                "valor": valor,
-                "via": self._infer_via(desc),
+                "descripcion": dato["descripcion"],
+                "valor": dato["valor"],
+                "via": self._infer_via(dato["descripcion"]),
             }
+
+    def leer_tarifario_excel(self) -> List[Dict[str, object]]:
+        """Filas de tarifa de la hoja del Excel de entrada, listas para importar a la base."""
+        self.df_tarifario = pd.read_excel(self.input_path, sheet_name=self.SHEET_TARIFARIO, header=None)
+        return [
+            {"codigo": c, "nombre": d["descripcion"], "valor": d["valor"]}
+            for c, d in self._leer_tarifario_hoja().items()
+        ]
 
     def _parse_hosvi(self):
         raw = self.df_hosvi.copy()
