@@ -1387,6 +1387,9 @@ class PediatriaVistos(BaseVistos):
             self._append_summary_boxes(wb[self.OUT_CONS], "cons")
             self._append_summary_boxes(wb[self.OUT_INTER], "inter")
 
+            # La hoja original de Hosvital (Sheet0) va primero y sin modificar.
+            self._agregar_hoja_original(wb)
+
         self._export_auditoria_match()
 
     def _write_pendientes(self, writer):
@@ -1836,3 +1839,54 @@ class PediatriaVistos(BaseVistos):
             if any(p in desc for p in patterns):
                 return via
         return ""
+
+    # =========================================================
+    # RESUMEN PARA LA PANTALLA
+    # =========================================================
+
+    def resumen_metricas(
+        self,
+        output_file: str,
+    ) -> dict:
+        registros = len(self.df_sheet2) if hasattr(self, "df_sheet2") else 0
+
+        no_fact_cons = 0
+        if hasattr(self, "df_out_cons") and not self.df_out_cons.empty:
+            if "OBSERVACION" in self.df_out_cons.columns:
+                no_fact_cons = int(
+                    self.df_out_cons["OBSERVACION"]
+                    .astype(str)
+                    .str.contains("NO SE LIQUIDA|POSTOPERATORIO", case=False, na=False)
+                    .sum()
+                )
+
+        no_fact_inter = 0
+        if hasattr(self, "df_out_inter") and not self.df_out_inter.empty:
+            if "OBSERVACION" in self.df_out_inter.columns:
+                no_fact_inter = int(
+                    self.df_out_inter["OBSERVACION"]
+                    .astype(str)
+                    .str.contains("NO SE LIQUIDA|POSTOPERATORIO", case=False, na=False)
+                    .sum()
+                )
+
+        hojas_generadas = [
+            "sheet(2)",
+            "DUPLICADOS",
+            "ANULADOS",
+            getattr(self, "OUT_PRE_PROC", "PRE PROCEDIMIENTOS"),
+            "COMPROBANTE",
+            getattr(self, "OUT_PROC", "PROCEDIMIENTOS"),
+            getattr(self, "OUT_PRE_CONS", "PRE CONSULTAS"),
+            getattr(self, "OUT_CONS", "CONSULTA"),
+            getattr(self, "OUT_PRE_INTER", "PRE INTERCONSULTAS"),
+            getattr(self, "OUT_INTER", "INTERCONSULTAS"),
+            "PENDIENTES X FACT",
+        ]
+
+        return {
+            "registros": registros,
+            "no_facturables": no_fact_cons + no_fact_inter,
+            "hojas_generadas": hojas_generadas,
+            "output_file_name": Path(output_file).name,
+        }

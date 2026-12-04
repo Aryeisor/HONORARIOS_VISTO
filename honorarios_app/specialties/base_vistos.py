@@ -5,6 +5,8 @@ from abc import ABC, abstractmethod
 
 import pandas as pd
 
+from honorarios_app.core.hoja_original import copiar_hoja_original
+
 
 class BaseVistos(ABC):
     """
@@ -162,6 +164,10 @@ class BaseVistos(ABC):
 
     def _clean(self, df):
         return self._prepare_output_df(df)
+
+    def _agregar_hoja_original(self, libro) -> None:
+        """Pone la hoja original de Hosvital (Sheet0), sin modificar, como primera hoja de la salida."""
+        copiar_hoja_original(libro, self.input_path, self.sheet_main_name)
 
     def _clean_col_name(self, value) -> str:
         """Encabezado limpio: espacios repetidos colapsados y sin espacios en los extremos."""

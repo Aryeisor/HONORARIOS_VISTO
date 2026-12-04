@@ -1,3 +1,4 @@
+from pathlib import Path
 import re
 from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
@@ -8,7 +9,6 @@ from openpyxl import load_workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-from honorarios_app.core.hoja_original import copiar_hoja_original
 from honorarios_app.specialties.base_vistos import BaseVistos
 
 class UrologyVistos(BaseVistos):
@@ -1811,7 +1811,7 @@ class UrologyVistos(BaseVistos):
             self._apply_pendientes_style(wb[self.SHEET_PENDIENTES])
 
             # La hoja original de Hosvital (Sheet0) va primero y sin modificar.
-            copiar_hoja_original(wb, self.input_path, self.sheet_main_name)
+            self._agregar_hoja_original(wb)
 
     def _build_pre_export(
             self,
@@ -2436,3 +2436,76 @@ class UrologyVistos(BaseVistos):
             7: "JULIO", 8: "AGOSTO", 9: "SEPTIEMBRE", 10: "OCTUBRE", 11: "NOVIEMBRE", 12: "DICIEMBRE",
         }
         return names.get(self.month or datetime.now().month, "MES")
+
+    # =========================================================
+    # RESUMEN PARA LA PANTALLA
+    # =========================================================
+
+    def resumen_metricas(
+        self,
+        output_file: str,
+    ) -> dict:
+        registros = len(self.df_pre) if hasattr(self, "df_pre") and self.df_pre is not None else 0
+
+        no_fact_inter = 0
+        if hasattr(self, "df_out_interconsulta") and not self.df_out_interconsulta.empty:
+            if "OBSERVACION" in self.df_out_interconsulta.columns:
+                no_fact_inter = int(
+                    self.df_out_interconsulta["OBSERVACION"]
+                    .astype(str)
+                    .str.contains("NO FACTURABLE", case=False, na=False)
+                    .sum()
+                )
+
+        no_fact_seg = 0
+        if hasattr(self, "df_out_seguimiento") and not self.df_out_seguimiento.empty:
+            if "OBSERVACION" in self.df_out_seguimiento.columns:
+                no_fact_seg = int(
+                    self.df_out_seguimiento["OBSERVACION"]
+                    .astype(str)
+                    .str.contains("NO FACTURABLE", case=False, na=False)
+                    .sum()
+                )
+
+        no_fact_cons = 0
+        if hasattr(self, "df_out_consulta") and not self.df_out_consulta.empty:
+            if "OBSERVACION" in self.df_out_consulta.columns:
+                no_fact_cons = int(
+                    self.df_out_consulta["OBSERVACION"]
+                    .astype(str)
+                    .str.contains("NO FACTURABLE", case=False, na=False)
+                    .sum()
+                )
+
+        pendientes_count = 0
+        if hasattr(self, "df_pendientes") and self.df_pendientes is not None and not self.df_pendientes.empty:
+            pendientes_count = int(
+                self.df_pendientes["TIPO"].astype(str).eq("DATA").sum()
+                if "TIPO" in self.df_pendientes.columns
+                else len(self.df_pendientes)
+            )
+
+        hojas_generadas = [
+            "ANULADOS",
+            "DUPLICADOS",
+            "PRE UROLOGY",
+            "COMPROBANTE",
+            "CIRUGIA",
+            "PRE CIRUGIA",
+            "INTERCONSULTA",
+            "PRE INTERCONSULTAS",
+            "SEGUIMIENTO",
+            "PRE SEGUIMIENTO",
+            "CONSULTA EXTERNA",
+            "PRE CONSULTA EXTERNA",
+            "PENDIENTES X FACT",
+            "TOTAL",
+        ]
+
+        return {
+            "registros": registros,
+            "no_facturables": no_fact_inter + no_fact_seg + no_fact_cons,
+            "hojas_generadas": hojas_generadas,
+            "output_file_name": Path(output_file).name,
+            "pendientes_count": pendientes_count,
+        }

@@ -1,5 +1,6 @@
 # honorarios_app/specialties/neumologia.py
 
+from pathlib import Path
 import re
 from calendar import monthrange
 from datetime import datetime
@@ -743,6 +744,9 @@ class NeumologiaVistos(BaseRelacionDiaria):
                         for celda in ws_sheet2[idx]:
                             celda.fill = amarillo   
 
+            # La hoja original de Hosvital (Sheet0) va primero y sin modificar.
+            self._agregar_hoja_original(workbook)
+
     # =========================================================
     # RESUMEN RELACION
     # =========================================================
@@ -1081,3 +1085,37 @@ class NeumologiaVistos(BaseRelacionDiaria):
             resolved[key] = self._find_matching_column(columns, aliases[key])
 
         return resolved
+
+    # =========================================================
+    # RESUMEN PARA LA PANTALLA
+    # =========================================================
+
+    def resumen_metricas(
+        self,
+        output_file: str,
+    ) -> dict:
+        registros = len(self.df_sheet2) if hasattr(self, "df_sheet2") else 0
+        pendientes_count = len(self.df_pendientes) if hasattr(self, "df_pendientes") and self.df_pendientes is not None else 0
+        observacion_count = len(self.df_observacion) if hasattr(self, "df_observacion") and self.df_observacion is not None else 0
+        pre_count = len(self.df_pre) if hasattr(self, "df_pre") and self.df_pre is not None else 0
+
+        hojas_generadas = [
+            "SIN NOMBRE",
+            "DUPLICADOS",
+            "ANULADOS",
+            "sheet(2)",
+            "PRE",
+            "PENDIENTES X FACT",
+            "OBSERVACION",
+            "RELACION MEDICO",
+        ]
+
+        return {
+            "registros": registros,
+            "no_facturables": pendientes_count + observacion_count,
+            "hojas_generadas": hojas_generadas,
+            "output_file_name": Path(output_file).name,
+            "pre_count": pre_count,
+            "pendientes_count": pendientes_count,
+            "observacion_count": observacion_count,
+        }
