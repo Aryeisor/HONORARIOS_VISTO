@@ -9,6 +9,7 @@ import ttkbootstrap as tb
 from ttkbootstrap.constants import *
 
 from honorarios_app.services.specialty_factory import get_all_specialties
+from honorarios_app.specialties.registro import requiere_prevalidacion_formulario
 from honorarios_app.ui.controller import AppController
 
 
@@ -721,11 +722,14 @@ class MainWindow:
     # MÉTODOS PÚBLICOS UI
     # =============================
     def _procesar(self) -> None:
-        if self.get_especialidad() == "Urology" and not self._validar_formulario_urology():
+        if (
+            requiere_prevalidacion_formulario(self.get_especialidad())
+            and not self._validar_formulario_basico()
+        ):
             return
         self.controller.procesar()
 
-    def _validar_formulario_urology(self) -> bool:
+    def _validar_formulario_basico(self) -> bool:
         archivo = self.get_archivo()
         carpeta_salida = self.get_carpeta_salida()
 

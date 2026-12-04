@@ -22,6 +22,7 @@ class EspecialidadSpec:
     alias: tuple[str, ...] = ()
     requiere_medico: bool = False
     medicos: tuple[str, ...] = ()
+    prevalidar_formulario: bool = False  # revisar archivo/carpeta/nombre antes de procesar
     requisitos: dict[str, Any] = field(default_factory=dict)
 
     def nombres_aceptados(self) -> set[str]:
@@ -257,6 +258,7 @@ ESPECIALIDADES: tuple[EspecialidadSpec, ...] = (
         modulo="honorarios_app.specialties.urology",
         clase="UrologyVistos",
         alias=("UROLOGIA", "UROLOGÍA"),
+        prevalidar_formulario=True,
         requisitos=_REQUISITOS_HOJAS["Urology"],
     ),
 )
@@ -273,3 +275,8 @@ def buscar_especialidad(nombre: str) -> EspecialidadSpec | None:
         if clave in e.nombres_aceptados():
             return e
     return None
+
+
+def requiere_prevalidacion_formulario(nombre: str) -> bool:
+    ficha = buscar_especialidad(nombre)
+    return bool(ficha and ficha.prevalidar_formulario)
