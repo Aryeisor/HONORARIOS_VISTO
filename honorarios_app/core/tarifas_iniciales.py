@@ -7,7 +7,7 @@ Un código que ya tiene historial en la base NO se vuelve a sembrar.
 """
 from __future__ import annotations
 
-from honorarios_app.core.tarifas import AlmacenTarifas
+from honorarios_app.core.tarifas import TARIFARIO_FIJO, AlmacenTarifas
 
 FECHA_SEMILLA = "2000-01-01"
 
@@ -28,8 +28,9 @@ def sembrar_valores_fijos(almacen: AlmacenTarifas) -> int:
             "nombre": nombre,
             "valor": valor,
             "vigente_desde": FECHA_SEMILLA,
+            "tarifario": TARIFARIO_FIJO,
         }
         for (esp, cod), (nombre, valor) in VALORES_FIJOS.items()
-        if not almacen.historial(esp, cod)
+        if not almacen.historial(esp, cod, TARIFARIO_FIJO)
     ]
     return almacen.establecer_varios(nuevas)

@@ -134,11 +134,6 @@ _REQUISITOS_HOJAS: dict[str, dict[str, Any]] = {
                 "options": ["SHEET0", "SHEET(0)", "SHEET(2)"],
             },
             {
-                "type": "exact",
-                "label": "CIRUGIA PEDIATRICA",
-                "value": "CIRUGIA PEDIATRICA",
-            },
-            {
                 "type": "cirugia_or_period",
                 "label": "CIRUGIA o alias mensual",
             },
@@ -159,10 +154,15 @@ _REQUISITOS_HOJAS: dict[str, dict[str, Any]] = {
                 "label": "HOSVIREPORT",
                 "value": "HOSVIREPORT",
             },
+            {
+                "type": "exact",
+                "label": "CIRUGIA PEDIATRICA (tarifario)",
+                "value": "CIRUGIA PEDIATRICA",
+            },
         ],
         "notes": [
             "La hoja principal puede llamarse 'Sheet0', 'Sheet(0)' o 'Sheet(2)'.",
-            "Debe existir la hoja 'CIRUGIA PEDIATRICA'.",
+            "La hoja 'CIRUGIA PEDIATRICA' (tarifario) ya no es obligatoria: las tarifas se leen de la base local.",
             "La hoja de cirugía puede llamarse 'CIRUGIA' o usar alias mensual como 'ENE26', 'FEB26', etc.",
             "Debe existir la hoja 'CONSULTA'.",
             "Debe existir 'INTERCONSULTA' o 'INTERCONS'.",

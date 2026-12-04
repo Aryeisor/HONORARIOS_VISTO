@@ -133,6 +133,16 @@ class BaseVistos(ABC):
         except (AttributeError, TypeError, ValueError):
             return date.today()
 
+    def _obtener_almacen(self):
+        """Base local de tarifas (se abre una vez por ejecución)."""
+        if self._almacen_tarifas is None:
+            from honorarios_app.core import tarifas_iniciales as ini
+            from honorarios_app.core.tarifas import AlmacenTarifas
+
+            self._almacen_tarifas = AlmacenTarifas()
+            ini.sembrar_valores_fijos(self._almacen_tarifas)
+        return self._almacen_tarifas
+
     def _valor_fijo(self, codigo):
         """Valor fijo vigente (p. ej. VALOR_BASE) leído de la base local de tarifas.
 
@@ -140,15 +150,13 @@ class BaseVistos(ABC):
         que traía el sistema y deja constancia en el log.
         """
         from honorarios_app.core import tarifas_iniciales as ini
+        from honorarios_app.core.tarifas import TARIFARIO_FIJO
 
         valor = None
         try:
-            if self._almacen_tarifas is None:
-                from honorarios_app.core.tarifas import AlmacenTarifas
-
-                self._almacen_tarifas = AlmacenTarifas()
-                ini.sembrar_valores_fijos(self._almacen_tarifas)
-            valor = self._almacen_tarifas.valor(self.NOMBRE_TARIFAS, codigo, self._fecha_tarifa())
+            valor = self._obtener_almacen().valor(
+                self.NOMBRE_TARIFAS, codigo, self._fecha_tarifa(), TARIFARIO_FIJO
+            )
         except Exception as exc:  # noqa: BLE001 - la liquidación no debe caerse por la base
             self._log(f"No se pudo leer la base de tarifas ({exc}).")
         if valor is None:
@@ -157,6 +165,69 @@ class BaseVistos(ABC):
         # Un valor entero se entrega como entero (igual que cuando estaba en el código).
         valor = float(valor)
         return int(valor) if valor.is_integer() else valor
+
+    def _tarifario_desde_base(self, hoja, tarifario="NORMAL", nombre_hoja=""):
+        """Tarifario de procedimientos vigente en el mes liquidado, leído de la base.
+
+        `hoja` es lo que trae el Excel de entrada (puede venir vacío: la hoja ya no
+        es obligatoria). Reglas:
+        - Si la base aún no tiene tarifas de esta especialidad y el archivo trae la
+          hoja, se cargan UNA vez como tarifario inicial (vigente desde el año 2000).
+        - Si la base y el archivo difieren, manda la base y se avisa en el log.
+        - Si la base no se puede leer, se usa la hoja del archivo; sin hoja, error claro.
+        Devuelve {código: {"descripcion": ..., "valor": ...}}.
+        """
+        from honorarios_app.core.tarifas_iniciales import FECHA_SEMILLA, VALORES_FIJOS
+
+        esp = self.NOMBRE_TARIFAS
+        # Los valores fijos (VALOR_BASE, PREPAGADA) no son códigos de procedimiento. La versión
+        # 4B inicial los guardó en el tarifario normal; se ignoran ahí por si quedaron.
+        ajenos = [cod for (e, cod) in VALORES_FIJOS if e == esp]
+        try:
+            almacen = self._obtener_almacen()
+            if not almacen.hay_tarifas(esp, tarifario, ajenos):
+                if not hoja:
+                    raise ValueError(
+                        f"No hay tarifario de {esp} en la base de tarifas y el archivo no trae la hoja "
+                        f"'{nombre_hoja}'. Cargue el tarifario antes de liquidar."
+                    )
+                almacen.establecer_varios(
+                    [
+                        {
+                            "especialidad": esp, "tarifario": tarifario, "codigo": cod,
+                            "nombre": d["descripcion"], "valor": d["valor"],
+                            "vigente_desde": FECHA_SEMILLA,
+                        }
+                        for cod, d in hoja.items()
+                    ]
+                )
+                self._log(f"Se cargó el tarifario de {esp} desde la hoja '{nombre_hoja}' (primera vez).")
+            fecha = self._fecha_tarifa()
+            valores = {c: v for c, v in almacen.mapa(esp, fecha, tarifario).items() if c not in ajenos}
+            nombres = almacen.nombres(esp, fecha, tarifario)
+        except ValueError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            if not hoja:
+                raise ValueError(f"No se pudo leer la base de tarifas de {esp}: {exc}") from exc
+            self._log(f"No se pudo leer la base de tarifas ({exc}); se usa la hoja '{nombre_hoja}' del archivo.")
+            return {c: {"descripcion": d["descripcion"], "valor": d["valor"]} for c, d in hoja.items()}
+
+        if not valores:
+            raise ValueError(
+                f"El tarifario de {esp} en la base no tiene valores vigentes para {fecha:%m/%Y}."
+            )
+        if hoja:
+            distintos = sorted(
+                c for c, d in hoja.items() if abs(valores.get(c, -1.0) - float(d["valor"])) > 0.005
+            )
+            if distintos:
+                muestra = ", ".join(distintos[:8]) + ("…" if len(distintos) > 8 else "")
+                self._log(
+                    f"Aviso: {len(distintos)} códigos de la hoja '{nombre_hoja}' del archivo no coinciden con "
+                    f"la base de tarifas ({muestra}). Se usa la base."
+                )
+        return {c: {"descripcion": nombres.get(c, ""), "valor": v} for c, v in valores.items()}
 
     def _log(self, msg):
         if self.progress_cb:
