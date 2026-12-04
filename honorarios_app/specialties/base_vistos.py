@@ -1,6 +1,8 @@
 # honorarios_app/specialties/base_vistos.py
 
+import re
 from abc import ABC, abstractmethod
+
 import pandas as pd
 
 
@@ -132,3 +134,24 @@ class BaseVistos(ABC):
             return pd.to_datetime(value)
         except Exception:
             return None
+
+    def _clean_col_name(self, value) -> str:
+        """Encabezado limpio: espacios repetidos colapsados y sin espacios en los extremos."""
+        txt = self._safe_str(value)
+        txt = re.sub(r"\s+", " ", txt)
+        return txt.strip()
+
+    def _find_matching_column(self, columns, aliases):
+        """Primera columna cuyo nombre es igual al alias o lo contiene (sin importar mayúsculas)."""
+        normalized = {self._clean_col_name(c).upper(): c for c in columns}
+        for alias in aliases:
+            alias_u = self._clean_col_name(alias).upper()
+            for norm, original in normalized.items():
+                if alias_u == norm or alias_u in norm:
+                    return original
+        return None
+
+    def _normalize_name(self, value) -> str:
+        """Nombre en mayúsculas y con espacios colapsados (comparar pacientes)."""
+        txt = re.sub(r"\s+", " ", self._safe_str(value).upper())
+        return txt.strip()
