@@ -798,17 +798,6 @@ class NeumologiaVistos(BaseRelacionDiaria):
 
         return filtered
 
-    def _prepare_output_df(self, df):
-        if df is None or df.empty:
-            return pd.DataFrame()
-        cols = [
-            c
-            for c in df.columns
-            if c != "_NO_VISTO"
-            and not str(c).startswith("_")
-        ]
-        return df[cols].copy()
-
     def _build_pre_export(self):
         base_cols = [
             "NOMBRE PACIENTE",

@@ -153,6 +153,16 @@ class BaseVistos(ABC):
                 exclude_ids.update(df["_source_row_id"].dropna().tolist())
         return self.df_main.loc[~self.df_main["_source_row_id"].isin(exclude_ids)].copy()
 
+    def _prepare_output_df(self, df):
+        """Tabla lista para escribir en Excel: sin las columnas técnicas (las que empiezan por "_")."""
+        if df is None or df.empty:
+            return pd.DataFrame()
+        cols = [c for c in df.columns if not str(c).startswith("_")]
+        return df[cols].copy()
+
+    def _clean(self, df):
+        return self._prepare_output_df(df)
+
     def _clean_col_name(self, value) -> str:
         """Encabezado limpio: espacios repetidos colapsados y sin espacios en los extremos."""
         txt = self._safe_str(value)

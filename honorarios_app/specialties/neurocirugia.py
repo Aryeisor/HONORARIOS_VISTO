@@ -1785,11 +1785,6 @@ class NeurocirugiaVistos(BaseVistos):
             return ""
         return str(value)
 
-    def _clean(self, df):
-        if df is None or df.empty:
-            return pd.DataFrame()
-        return df[[c for c in df.columns if not str(c).startswith("_")]]
-
     def _apply_pro_style(self, ws):
         header_fill = PatternFill("solid", fgColor="D9EAF7")
         thin = Side(style="thin", color="B7C9D6")
