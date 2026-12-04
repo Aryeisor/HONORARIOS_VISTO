@@ -1785,14 +1785,6 @@ class NeurocirugiaVistos(BaseVistos):
             return ""
         return str(value)
 
-    def _get_working_base_excluding(self, dfs):
-        work = self.df_main.copy()
-        ids = set()
-        for df in dfs:
-            if df is not None and not df.empty and "_source_row_id" in df.columns:
-                ids.update(df["_source_row_id"].tolist())
-        return work[~work["_source_row_id"].isin(ids)].copy()
-
     def _clean(self, df):
         if df is None or df.empty:
             return pd.DataFrame()

@@ -410,17 +410,6 @@ class UrologyVistos(BaseVistos):
     # DEPURACIÓN BASE
     # =========================================================
 
-    def process_sin_nombre(self):
-        id_col = self.colmap_main["identificacion"]
-        nom_col = self.colmap_main["nombre"]
-        mask = (
-            self.df_main[id_col].isna()
-            | (self.df_main[id_col].astype(str).str.strip() == "")
-            | self.df_main[nom_col].isna()
-            | (self.df_main[nom_col].astype(str).str.strip() == "")
-        )
-        self.df_sin_nombre = self.df_main.loc[mask].copy()
-
     def process_anulados(self):
         self._log("Construyendo hoja ANULADOS...")
         base = self._get_working_base_excluding([self.df_sin_nombre]).copy()
@@ -509,15 +498,6 @@ class UrologyVistos(BaseVistos):
         self.df_sheet2 = self._get_working_base_excluding(
             [self.df_sin_nombre, self.df_anulados, self.df_duplicados]
         )
-
-    def _get_working_base_excluding(self, dfs: List[Optional[pd.DataFrame]]) -> pd.DataFrame:
-        exclude_ids = set()
-        for df in dfs:
-            if df is None or df.empty:
-                continue
-            if "_source_row_id" in df.columns:
-                exclude_ids.update(df["_source_row_id"].dropna().tolist())
-        return self.df_main.loc[~self.df_main["_source_row_id"].isin(exclude_ids)].copy()
 
     def _is_same_day_duplicate_candidate(self, proc_code: str, proc_desc: str = "") -> bool:
         code = self._normalize_code(proc_code)
@@ -1746,9 +1726,6 @@ class UrologyVistos(BaseVistos):
         rows.append({"TIPO": "BLANK"})
         rows.append({"TIPO": "BLANK"})
         return rows
-
-    def build_observacion(self):
-        self.df_observacion = pd.DataFrame()
 
     # =========================================================
     # EXPORT
