@@ -13,6 +13,7 @@ from tkinter import filedialog
 import pandas as pd
 
 from honorarios_app.config.constants import APP_TITLE
+from honorarios_app.core.panel_resultado import construir_panel
 from honorarios_app.core.processor import Processor
 from honorarios_app.services.specialty_factory import (
     build_specialty_help_message,
@@ -209,6 +210,7 @@ class AppController:
             self.view.mostrar_error("Debes indicar el nombre del archivo de salida.")
             return
 
+        self.view.ocultar_panel_resultado()
         self.view.log("Iniciando procesamiento...", "info")
         self.view.set_estado("Procesando")
         self.view.set_progreso(20, "Preparando procesamiento")
@@ -279,6 +281,7 @@ class AppController:
         self.view.set_procesando(False)
 
         if not result.success:
+            self.view.ocultar_panel_resultado()
             self.view.set_estado("Error")
             self.view.log(f"Error en el procesamiento:\n{result.error}", "error")
             if result.log_file:
@@ -298,6 +301,7 @@ class AppController:
         self.view.set_registros_metric(result.registros)
         self.view.set_no_fact_metric(result.no_facturables)
         self.view.set_estado("Finalizado")
+        self.view.mostrar_panel_resultado(construir_panel(result))
 
         self.view.log("Procesamiento finalizado correctamente.", "ok")
         if result.hojas_generadas:
@@ -341,6 +345,7 @@ class AppController:
         self.view.set_estado("En espera")
         self.view.set_progreso(0, "En espera")
         self.view.set_revision("info", "")
+        self.view.ocultar_panel_resultado()
         self.view.clear_log()
         self.view.log("Formulario reiniciado.", "ok")
 
