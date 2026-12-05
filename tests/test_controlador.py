@@ -29,6 +29,7 @@ class VentanaFalsa:
         self.pendientes = []
         self.metricas = {}
         self.procesando = []
+        self.paneles = []
         self.archivo, self.carpeta = archivo, carpeta
 
     def _marca(self, nombre):
@@ -54,6 +55,8 @@ class VentanaFalsa:
     def mostrar_error(self, m): self.errores.append(m)
     def mostrar_error_detallado(self, **datos): self.errores.append(datos)
     def mostrar_info(self, t, m): self.infos.append((t, m))
+    def mostrar_panel_resultado(self, panel): self.paneles.append(panel)
+    def ocultar_panel_resultado(self): self.paneles.append(None)
 
 
 def _correr(vista, controlador, limite=120):
@@ -113,3 +116,15 @@ def test_los_avisos_de_codigos_sin_tarifa_se_muestran_al_terminar(tmp_path, monk
     assert ("warn", resultado.avisos[0]) in registros
     titulo, mensaje = vista.infos[-1]
     assert "Atención" in mensaje and "111111" in mensaje
+
+
+def test_al_terminar_se_muestra_el_panel_de_resultado_y_se_oculta_al_empezar(tmp_path):
+    entrada = buscar_unico("NeurocirugiaMarzo", "*_entrada.xlsx")
+    vista = VentanaFalsa(str(entrada), str(tmp_path))
+    controlador = AppController(vista)
+    _correr(vista, controlador)
+
+    assert vista.paneles[0] is None  # al empezar se oculta el panel de la liquidación anterior
+    panel = vista.paneles[-1]
+    assert panel is not None and panel.especialidad == "Neurocirugía"
+    assert any("No facturables" in linea for linea in panel.lineas)

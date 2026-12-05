@@ -139,6 +139,7 @@ class MainWindow:
         self._especialidad_resumen = "—"
         self._registros_resumen: int | str = 0
         self._no_fact_resumen: int | str = 0
+        self._sin_tarifa_pendientes: dict[str, tuple[str, list[str]]] = {}
 
         self._configurar_ventana()
         self._aplicar_modo(guardar=False)
@@ -554,10 +555,26 @@ class MainWindow:
         self.lbl_resumen.grid(row=1, column=1, sticky="e", pady=(4, 0))
         self._actualizar_resumen()
 
+        # Panel de resultado (aparece al terminar una liquidación)
+        self._panel_actual = None
+        self.panel_resultado = tb.Frame(marco, style="Tarjeta.TFrame", padding=10)
+        self.panel_resultado.grid(row=6, column=0, sticky="ew", pady=(8, 0))
+        self.panel_resultado.columnconfigure(0, weight=1)
+        self.lbl_panel_titulo = tb.Label(self.panel_resultado, text="", style="Ok.TLabel")
+        self.lbl_panel_titulo.grid(row=0, column=0, sticky="ew")
+        self.lbl_panel_detalle = tb.Label(self.panel_resultado, text="", style="Tarjeta.TLabel", justify="left")
+        self.lbl_panel_detalle.grid(row=1, column=0, sticky="ew", pady=(8, 0))
+        self._ajustar_texto(self.lbl_panel_detalle, self.panel_resultado, margen=40)
+        self.btn_panel_tarifas = tb.Button(
+            self.panel_resultado, text="Ver tarifas", style="Suave.TButton", command=self._panel_ir_a_tarifas
+        )
+        self.btn_panel_tarifas.grid(row=2, column=0, sticky="w", pady=(8, 0))
+        self.panel_resultado.grid_remove()
+
         # Bitácora (siempre visible, ocupa el espacio que sobra)
-        marco.rowconfigure(6, weight=1)
+        marco.rowconfigure(7, weight=1)
         bitacora = tb.Labelframe(marco, text="Bitácora del sistema", padding=6)
-        bitacora.grid(row=6, column=0, sticky="nsew", pady=(8, 0))
+        bitacora.grid(row=7, column=0, sticky="nsew", pady=(8, 0))
         bitacora.columnconfigure(0, weight=1)
         bitacora.rowconfigure(0, weight=1)
         self.txt_log = ScrolledText(
@@ -764,6 +781,13 @@ class MainWindow:
             )
         elif not filas:
             self._aviso_tarifas("Ningún código coincide con la búsqueda.")
+        elif especialidad in self._sin_tarifa_pendientes:
+            mes_liq, codigos = self._sin_tarifa_pendientes[especialidad]
+            self._aviso_tarifas(
+                f"En la última liquidación de {especialidad}" + (f" ({mes_liq})" if mes_liq else "")
+                + f" quedaron sin tarifa: {', '.join(codigos[:8])}" + (f" y {len(codigos) - 8} más" if len(codigos) > 8 else "")
+                + ". Usa «Agregar código» o «Importar desde Excel» y vuelve a liquidar."
+            )
         else:
             self._aviso_tarifas("")
         self.lbl_tar_resumen.config(
@@ -865,6 +889,7 @@ class MainWindow:
     def _tras_guardar_tarifas(self, mensaje: str, codigo: str | None = None) -> None:
         """Vuelve a pintar la tabla con lo guardado y avisa que quedó listo."""
         self.log(mensaje, "info")
+        self._sin_tarifa_pendientes.pop(self.combo_tar_especialidad.get(), None)
         self._tarifas_cambio_especialidad_sin_perder_filtros()
         if codigo and self.tabla_tarifas.exists(codigo):
             self.tabla_tarifas.selection_set(codigo)
@@ -1160,6 +1185,40 @@ class MainWindow:
                 side=LEFT, padx=8
             )
         tb.Button(botones, text="Cerrar", style="Primario.TButton", command=ventana.destroy).pack(side=RIGHT)
+
+    # --- panel de resultado (Fase 5D) ---
+    def mostrar_panel_resultado(self, panel) -> None:
+        self._panel_actual = panel
+        self.lbl_panel_titulo.config(text=panel.titulo, style="Ok.TLabel" if panel.tipo == "ok" else "Aviso.TLabel")
+        self.lbl_panel_detalle.config(text="\n".join(f"• {linea}" for linea in panel.lineas))
+        if panel.tiene_enlace_tarifas:
+            self.btn_panel_tarifas.config(text=panel.texto_enlace)
+            self.btn_panel_tarifas.grid()
+        else:
+            self.btn_panel_tarifas.grid_remove()
+        self.panel_resultado.grid()
+
+    def ocultar_panel_resultado(self) -> None:
+        self._panel_actual = None
+        self.panel_resultado.grid_remove()
+
+    def _panel_ir_a_tarifas(self) -> None:
+        panel = self._panel_actual
+        if panel is not None:
+            self.ir_a_tarifas(panel.especialidad, panel.mes, list(panel.codigos_sin_tarifa))
+
+    def ir_a_tarifas(self, especialidad: str, mes: str, codigos: list[str]) -> None:
+        """Abre Tarifas en la especialidad y el mes de la liquidación, recordando qué códigos faltan."""
+        self._sin_tarifa_pendientes[especialidad] = (mes, list(codigos))
+        self.mostrar_seccion("tarifas")
+        if self.consulta_tarifas is None:
+            return
+        if especialidad in self.consulta_tarifas.especialidades():
+            self.combo_tar_especialidad.set(especialidad)
+            self._tarifas_cambio_especialidad()
+        if mes and mes in meses_para_elegir():
+            self.combo_tar_mes.set(mes)
+            self.refrescar_tarifas()
 
     def set_estado(self, texto: str) -> None:
         self.lbl_estado.config(text=f"Estado: {texto}")

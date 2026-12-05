@@ -34,6 +34,9 @@ class ProcessResult:
     detalle: str = ""
     log_file: str = ""
     avisos: list[str] = field(default_factory=list)
+    codigos_sin_tarifa: list[str] = field(default_factory=list)
+    mes_tarifa: str = ""  # "MM/AAAA" del mes con el que se buscaron las tarifas
+    pendientes: int | None = None
 
 
 class Processor:
@@ -129,6 +132,10 @@ class Processor:
             result.log_file = str(registro.ruta) if registro.ruta else ""
 
             sin_tarifa = sorted(getattr(processor_instance, "codigos_sin_tarifa", None) or [])
+            result.codigos_sin_tarifa = list(sin_tarifa)
+            result.mes_tarifa = self._mes_de_tarifa(processor_instance)
+            if "pendientes_count" in specialty_result:
+                result.pendientes = int(specialty_result["pendientes_count"])
             if sin_tarifa:
                 aviso = (
                     f"{len(sin_tarifa)} código(s) sin tarifa en la base: {', '.join(sin_tarifa)}. "
@@ -170,6 +177,15 @@ class Processor:
             )
         finally:
             registro.cerrar()
+
+    @staticmethod
+    def _mes_de_tarifa(processor_instance) -> str:
+        """'MM/AAAA' del mes con el que la especialidad buscó las tarifas ('' si no se conoce)."""
+        try:
+            fecha = processor_instance._fecha_tarifa()
+            return f"{fecha.month:02d}/{fecha.year}"
+        except Exception:  # noqa: BLE001 - es solo informativo para el panel
+            return ""
 
     # =============================
     # VALIDACIONES
