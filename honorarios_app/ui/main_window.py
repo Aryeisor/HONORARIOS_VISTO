@@ -15,11 +15,14 @@ from honorarios_app.core.consulta_tarifas import (
     meses_para_elegir,
     texto_mes,
 )
+from honorarios_app.core.edicion_tarifas import EdicionTarifas, formatear_fecha
+from honorarios_app.core.tarifas import TARIFARIO_FIJO
 from honorarios_app.config.preferencias import guardar_preferencias, cargar_preferencias
 from honorarios_app.services.specialty_factory import get_all_specialties
 from honorarios_app.specialties.registro import requiere_prevalidacion_formulario
 from honorarios_app.ui.ayuda_texto import GUIA_RAPIDA
 from honorarios_app.ui.controller import AppController
+from honorarios_app.ui.dialogos_tarifas import DialogoFormulario, DialogoImportar
 from honorarios_app.ui.paleta import MODO_CLARO, MODO_OSCURO, paleta, tema_de_modo
 
 SECCIONES = (
@@ -574,6 +577,7 @@ class MainWindow:
     # =============================
     def _crear_pagina_tarifas(self) -> tb.Frame:
         self.consulta_tarifas: ConsultaTarifas | None = None
+        self.edicion_tarifas: EdicionTarifas | None = None
         self._filas_tarifas: dict[str, object] = {}
 
         pagina = tb.Frame(self.zona, padding=(16, 8))
@@ -584,7 +588,32 @@ class MainWindow:
         encabezado.grid(row=0, column=0, sticky="ew", pady=(0, 6))
         encabezado.columnconfigure(0, weight=1)
         tb.Label(encabezado, text="Tarifas", style="Titulo.TLabel").grid(row=0, column=0, sticky="w")
-        tb.Label(encabezado, text="Solo consulta", style="Estado.TLabel").grid(row=0, column=1, sticky="e")
+        acciones = tb.Frame(encabezado)
+        acciones.grid(row=0, column=1, sticky="e")
+        self.btn_tar_cambiar = tb.Button(
+            acciones, text="Cambiar valor", style="Suave.TButton", command=self._tar_cambiar_valor, state="disabled"
+        )
+        self.btn_tar_agregar = tb.Button(acciones, text="Agregar código", style="Suave.TButton", command=self._tar_agregar)
+        self.btn_tar_desactivar = tb.Button(
+            acciones, text="Desactivar código", style="Suave.TButton", command=self._tar_desactivar, state="disabled"
+        )
+        self.btn_tar_importar = tb.Button(
+            acciones, text="Importar desde Excel", style="Primario.TButton", command=self._tar_importar
+        )
+        for boton in (self.btn_tar_cambiar, self.btn_tar_agregar, self.btn_tar_desactivar, self.btn_tar_importar):
+            boton.pack(side=LEFT, padx=(8, 0))
+        ToolTip(self.btn_tar_cambiar, "Elige un código de la tabla y cámbiale el valor desde una fecha.", lambda: self.colores)
+        ToolTip(self.btn_tar_agregar, "Agrega un código que todavía no está en este tarifario.", lambda: self.colores)
+        ToolTip(
+            self.btn_tar_desactivar,
+            "Elige un código de la tabla y déjalo sin tarifa desde una fecha. El historial no se borra.",
+            lambda: self.colores,
+        )
+        ToolTip(
+            self.btn_tar_importar,
+            "Carga el tarifario de la especialidad desde su Excel, avisando de los códigos repetidos.",
+            lambda: self.colores,
+        )
 
         filtros = tb.Frame(pagina)
         filtros.grid(row=1, column=0, sticky="ew", pady=(0, 6))
@@ -632,7 +661,7 @@ class MainWindow:
         barra = tb.Scrollbar(cuerpo, orient=VERTICAL, command=self.tabla_tarifas.yview)
         barra.grid(row=0, column=1, sticky="ns")
         self.tabla_tarifas.configure(yscrollcommand=barra.set)
-        self.tabla_tarifas.bind("<<TreeviewSelect>>", lambda e: self._mostrar_historial_codigo())
+        self.tabla_tarifas.bind("<<TreeviewSelect>>", lambda e: self._seleccion_tarifa())
 
         lateral = tb.Frame(cuerpo, style="Tarjeta.TFrame", padding=10)
         lateral.grid(row=0, column=2, sticky="ns", padx=(10, 0))
@@ -670,6 +699,7 @@ class MainWindow:
         if self.consulta_tarifas is None:
             try:
                 self.consulta_tarifas = ConsultaTarifas()
+                self.edicion_tarifas = EdicionTarifas(self.consulta_tarifas.almacen)
             except Exception as exc:  # noqa: BLE001 - un problema con la base no debe cerrar la ventana
                 self._aviso_tarifas(f"No se pudo abrir la base de tarifas: {exc}")
                 self.log(f"No se pudo abrir la base de tarifas: {exc}", "error")
@@ -730,7 +760,7 @@ class MainWindow:
         if not todas:
             self._aviso_tarifas(
                 "Esta especialidad no tiene tarifas guardadas para este tarifario y mes. "
-                "Se cargan al liquidar con la hoja de tarifas del Excel; la importación desde esta pantalla llega en el siguiente paso."
+                "Puedes cargarlas con «Importar desde Excel», o se cargan solas al liquidar con la hoja de tarifas del Excel."
             )
         elif not filas:
             self._aviso_tarifas("Ningún código coincide con la búsqueda.")
@@ -739,6 +769,117 @@ class MainWindow:
         self.lbl_tar_resumen.config(
             text=self.consulta_tarifas.resumen(len(filas), len(todas), tarifario, mes, texto)
         )
+        self._actualizar_botones_tarifas()
+
+    def _tarifario_actual(self) -> str:
+        return getattr(self, "_tarifarios_por_nombre", {}).get(self.combo_tar_tarifario.get(), "NORMAL")
+
+    def _seleccion_tarifa(self) -> None:
+        self._mostrar_historial_codigo()
+        self._actualizar_botones_tarifas()
+
+    def _actualizar_botones_tarifas(self) -> None:
+        """Cambiar y desactivar piden un código elegido; agregar y desactivar no aplican a los valores fijos."""
+        if self.edicion_tarifas is None:
+            return
+        fijo = self._tarifario_actual() == TARIFARIO_FIJO
+        hay_codigo = bool(self.tabla_tarifas.selection())
+        self.btn_tar_cambiar.config(state="normal" if hay_codigo else "disabled")
+        self.btn_tar_desactivar.config(state="normal" if hay_codigo and not fijo else "disabled")
+        self.btn_tar_agregar.config(state="disabled" if fijo else "normal")
+        importa = (not fijo) and self.edicion_tarifas.importa_desde_excel(self.combo_tar_especialidad.get())
+        self.btn_tar_importar.config(state="normal" if importa else "disabled")
+
+    # --- edición de tarifas (Fase 5C) ---
+    def _tar_fecha_defecto(self) -> str:
+        """Día 1 del mes que se está viendo: es el día que mira la liquidación."""
+        try:
+            return formatear_fecha(fecha_de_mes(self.combo_tar_mes.get()))
+        except ValueError:
+            return formatear_fecha(datetime.now().date().replace(day=1))
+
+    def _tar_codigo_elegido(self):
+        seleccion = self.tabla_tarifas.selection()
+        return self._filas_tarifas.get(seleccion[0]) if seleccion else None
+
+    def _tar_cambiar_valor(self) -> None:
+        fila = self._tar_codigo_elegido()
+        if fila is None or self.edicion_tarifas is None:
+            return
+        esp, tar = self.combo_tar_especialidad.get(), self._tarifario_actual()
+        DialogoFormulario(
+            self.root,
+            "Cambiar valor",
+            f"Código {fila.codigo}" + (f" · {fila.nombre}" if fila.nombre else "") + f"\nValor actual: {fila.valor_texto}",
+            [("valor", "Valor nuevo (pesos)", ""), ("desde", "Vigente desde (DD/MM/AAAA)", self._tar_fecha_defecto())],
+            lambda v: self.edicion_tarifas.preparar_cambio(esp, tar, fila.codigo, v["valor"], v["desde"]),
+            lambda mensaje: self._tras_guardar_tarifas(mensaje, fila.codigo),
+        )
+
+    def _tar_agregar(self) -> None:
+        if self.edicion_tarifas is None:
+            return
+        esp, tar = self.combo_tar_especialidad.get(), self._tarifario_actual()
+        DialogoFormulario(
+            self.root,
+            "Agregar código",
+            f"Se agrega al tarifario {self.combo_tar_tarifario.get()} de {esp}.",
+            [
+                ("codigo", "Código", ""),
+                ("nombre", "Nombre del procedimiento", ""),
+                ("valor", "Valor (pesos)", ""),
+                ("desde", "Vigente desde (DD/MM/AAAA)", self._tar_fecha_defecto()),
+            ],
+            lambda v: self.edicion_tarifas.preparar_alta(esp, tar, v["codigo"], v["nombre"], v["valor"], v["desde"]),
+            lambda mensaje: self._tras_guardar_tarifas(mensaje),
+            ancho_campo=44,
+        )
+
+    def _tar_desactivar(self) -> None:
+        fila = self._tar_codigo_elegido()
+        if fila is None or self.edicion_tarifas is None:
+            return
+        esp, tar = self.combo_tar_especialidad.get(), self._tarifario_actual()
+        DialogoFormulario(
+            self.root,
+            "Desactivar código",
+            f"Código {fila.codigo}" + (f" · {fila.nombre}" if fila.nombre else "")
+            + "\nDesde la fecha que elijas el código queda sin tarifa. Los valores anteriores se conservan.",
+            [("desde", "Sin tarifa desde (DD/MM/AAAA)", self._tar_fecha_defecto())],
+            lambda v: self.edicion_tarifas.preparar_baja(esp, tar, fila.codigo, v["desde"]),
+            lambda mensaje: self._tras_guardar_tarifas(mensaje),
+            texto_boton="Revisar y desactivar",
+        )
+
+    def _tar_importar(self) -> None:
+        if self.edicion_tarifas is None:
+            return
+        DialogoImportar(
+            self.root,
+            self.edicion_tarifas,
+            self.combo_tar_especialidad.get(),
+            self._tar_fecha_defecto(),
+            lambda mensaje: self._tras_guardar_tarifas(mensaje),
+        )
+
+    def _tras_guardar_tarifas(self, mensaje: str, codigo: str | None = None) -> None:
+        """Vuelve a pintar la tabla con lo guardado y avisa que quedó listo."""
+        self.log(mensaje, "info")
+        self._tarifas_cambio_especialidad_sin_perder_filtros()
+        if codigo and self.tabla_tarifas.exists(codigo):
+            self.tabla_tarifas.selection_set(codigo)
+            self.tabla_tarifas.see(codigo)
+        self.mostrar_info("Tarifas", mensaje)
+
+    def _tarifas_cambio_especialidad_sin_perder_filtros(self) -> None:
+        """Después de guardar puede aparecer un tarifario nuevo: se actualiza la lista sin cambiar el elegido."""
+        elegido = self.combo_tar_tarifario.get()
+        tarifarios = self.consulta_tarifas.tarifarios(self.combo_tar_especialidad.get())
+        self._tarifarios_por_nombre = {NOMBRES_TARIFARIO.get(t, t.title()): t for t in tarifarios}
+        self.combo_tar_tarifario.config(values=list(self._tarifarios_por_nombre))
+        if elegido not in self._tarifarios_por_nombre:
+            self.combo_tar_tarifario.set(next(iter(self._tarifarios_por_nombre)))
+        self.refrescar_tarifas()
 
     def _mostrar_historial_codigo(self) -> None:
         seleccion = self.tabla_tarifas.selection()

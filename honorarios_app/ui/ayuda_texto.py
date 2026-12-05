@@ -23,8 +23,9 @@ dice en qué paso ocurrió y dónde está el registro técnico.
 
 OTRAS SECCIONES
 
-• Tarifas: consulta de los valores vigentes por especialidad, tarifario y mes, con el historial de cada código
-  (cambiar valores llega en el siguiente paso).
+• Tarifas: valores vigentes por especialidad, tarifario y mes, con el historial de cada código. Se puede cambiar un
+  valor desde una fecha, agregar o desactivar un código e importar el tarifario desde un Excel (avisa de los códigos
+  repetidos). Cada cambio pide confirmación y guarda una copia de respaldo; los valores anteriores no se borran.
 • Historial: liquidaciones hechas.
 • Modo claro / oscuro: botón al final del menú de la izquierda.
 """

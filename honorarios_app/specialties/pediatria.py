@@ -222,8 +222,12 @@ class PediatriaVistos(BaseVistos):
             resolved[key] = col
         return resolved
 
-    def _leer_tarifario_hoja(self) -> Dict[str, Dict[str, object]]:
-        """Lee el tarifario de la hoja del Excel (ya no es obligatoria: sirve de respaldo)."""
+    def _leer_tarifario_hoja(self, ocurrencias: Optional[dict] = None) -> Dict[str, Dict[str, object]]:
+        """Lee el tarifario de la hoja del Excel (ya no es obligatoria: sirve de respaldo).
+
+        Si se pasa "ocurrencias", se anota en ella cada fila con valor ({("NORMAL", código): [filas]})
+        para avisar de los códigos repetidos; no cambia lo que devuelve (gana la última fila).
+        """
         header_idx = None
         for i in range(min(15, len(self.df_tarifario))):
             row_txt = " | ".join(self._safe_str(v).upper() for v in self.df_tarifario.iloc[i].tolist())
@@ -242,6 +246,8 @@ class PediatriaVistos(BaseVistos):
             if not code or not desc or valor <= 0:
                 continue
             mapa[code] = {"descripcion": desc, "valor": valor}
+            if ocurrencias is not None:
+                ocurrencias.setdefault(("NORMAL", code), []).append({"nombre": desc, "valor": valor})
         return mapa
 
     def _cargar_tarifario(self):
@@ -256,13 +262,19 @@ class PediatriaVistos(BaseVistos):
                 "via": self._infer_via(dato["descripcion"]),
             }
 
-    def leer_tarifario_excel(self) -> List[Dict[str, object]]:
-        """Filas de tarifa de la hoja del Excel de entrada, listas para importar a la base."""
+    def leer_tarifario_excel(self, repetidos: Optional[list] = None) -> List[Dict[str, object]]:
+        """Filas de tarifa de la hoja del Excel de entrada, listas para importar a la base.
+
+        Si se pasa una lista en "repetidos", se le agregan los códigos repetidos con valores distintos.
+        """
+        from honorarios_app.core.tarifas import repetidos_con_valores_distintos
+
         self.df_tarifario = pd.read_excel(self.input_path, sheet_name=self.SHEET_TARIFARIO, header=None)
-        return [
-            {"codigo": c, "nombre": d["descripcion"], "valor": d["valor"]}
-            for c, d in self._leer_tarifario_hoja().items()
-        ]
+        ocurrencias: Optional[dict] = {} if repetidos is not None else None
+        mapa = self._leer_tarifario_hoja(ocurrencias=ocurrencias)
+        if repetidos is not None:
+            repetidos.extend(repetidos_con_valores_distintos(ocurrencias))
+        return [{"codigo": c, "nombre": d["descripcion"], "valor": d["valor"]} for c, d in mapa.items()]
 
     def _parse_hosvi(self):
         raw = self.df_hosvi.copy()

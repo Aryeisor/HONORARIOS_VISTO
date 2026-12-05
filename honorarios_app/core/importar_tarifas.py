@@ -18,14 +18,18 @@ from honorarios_app.core.tarifas import TARIFARIO_NORMAL, AlmacenTarifas, ErrorT
 from honorarios_app.specialties.registro import buscar_especialidad
 
 
-def importar_tarifario_excel(
-    especialidad: str,
-    ruta_excel: str,
-    vigente_desde: date | str,
-    almacen: AlmacenTarifas | None = None,
-    solo_nuevos: bool = False,
-) -> dict:
-    """Lee el tarifario del Excel y lo guarda en la base. Devuelve un resumen."""
+def especialidad_importa_tarifas(especialidad: str) -> bool:
+    """True si la especialidad sabe leer su tarifario desde un Excel."""
+    ficha = buscar_especialidad(especialidad)
+    return ficha is not None and hasattr(ficha.cargar_clase(), "leer_tarifario_excel")
+
+
+def leer_filas_excel(especialidad: str, ruta_excel: str) -> tuple:
+    """Lee el tarifario de un Excel sin guardar nada.
+
+    Devuelve (nombre de la especialidad, filas, repetidos). "repetidos" lista los códigos
+    que el Excel trae más de una vez con valores distintos (la última fila es la que ganaba).
+    """
     ficha = buscar_especialidad(especialidad)
     if ficha is None:
         raise ErrorTarifas(f"Especialidad desconocida: {especialidad!r}.")
@@ -34,9 +38,23 @@ def importar_tarifario_excel(
         raise ErrorTarifas(f"{ficha.nombre} todavía no tiene importador de tarifario desde Excel.")
 
     lector = clase(ruta_excel, "", progress_cb=lambda *a: None)
-    filas = lector.leer_tarifario_excel()
+    repetidos: list = []
+    filas = lector.leer_tarifario_excel(repetidos)
     if not filas:
         raise ErrorTarifas("La hoja del tarifario no tiene códigos con valor.")
+    return ficha.nombre, filas, repetidos
+
+
+def importar_tarifario_excel(
+    especialidad: str,
+    ruta_excel: str,
+    vigente_desde: date | str,
+    almacen: AlmacenTarifas | None = None,
+    solo_nuevos: bool = False,
+) -> dict:
+    """Lee el tarifario del Excel y lo guarda en la base. Devuelve un resumen."""
+    nombre_especialidad, filas, _repetidos = leer_filas_excel(especialidad, ruta_excel)
+    ficha = buscar_especialidad(nombre_especialidad)
 
     almacen = almacen or AlmacenTarifas()
     for fila in filas:
