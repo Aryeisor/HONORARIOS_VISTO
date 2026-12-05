@@ -8,6 +8,13 @@ from tkinter.scrolledtext import ScrolledText
 import ttkbootstrap as tb
 from ttkbootstrap.constants import *
 
+from honorarios_app.core.consulta_tarifas import (
+    NOMBRES_TARIFARIO,
+    ConsultaTarifas,
+    fecha_de_mes,
+    meses_para_elegir,
+    texto_mes,
+)
 from honorarios_app.config.preferencias import guardar_preferencias, cargar_preferencias
 from honorarios_app.services.specialty_factory import get_all_specialties
 from honorarios_app.specialties.registro import requiere_prevalidacion_formulario
@@ -370,6 +377,8 @@ class MainWindow:
             boton.config(style="MenuActivo.TButton" if nombre == clave else "Menu.TButton")
         if clave == "historial":
             self.refrescar_historial()
+        elif clave == "tarifas":
+            self.abrir_tarifas()
 
     def _on_rueda(self, event) -> None:
         """La rueda del ratón desplaza la página, salvo sobre listas y cuadros de texto que ya la usan."""
@@ -563,24 +572,191 @@ class MainWindow:
     # =============================
     # PÁGINA: TARIFAS
     # =============================
-    def _crear_pagina_tarifas(self) -> PaginaScroll:
-        pagina = PaginaScroll(self.zona)
-        marco = pagina.interior
-        marco.columnconfigure(0, weight=1)
-        tb.Label(marco, text="Tarifas", style="Titulo.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 10))
-        aviso = tb.Label(
-            marco,
-            text=(
-                "Aquí se podrán consultar y cambiar las tarifas y los valores fijos de cada especialidad. "
-                "Esta pantalla se activa en los siguientes pasos de esta fase.\n\n"
-                "Mientras tanto, las liquidaciones siguen usando las tarifas ya guardadas en el programa."
-            ),
-            style="Info.TLabel",
-            justify="left",
+    def _crear_pagina_tarifas(self) -> tb.Frame:
+        self.consulta_tarifas: ConsultaTarifas | None = None
+        self._filas_tarifas: dict[str, object] = {}
+
+        pagina = tb.Frame(self.zona, padding=(16, 8))
+        pagina.columnconfigure(0, weight=1)
+        pagina.rowconfigure(3, weight=1)
+
+        encabezado = tb.Frame(pagina)
+        encabezado.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+        encabezado.columnconfigure(0, weight=1)
+        tb.Label(encabezado, text="Tarifas", style="Titulo.TLabel").grid(row=0, column=0, sticky="w")
+        tb.Label(encabezado, text="Solo consulta", style="Estado.TLabel").grid(row=0, column=1, sticky="e")
+
+        filtros = tb.Frame(pagina)
+        filtros.grid(row=1, column=0, sticky="ew", pady=(0, 6))
+        filtros.columnconfigure(3, weight=1)
+
+        def campo(columna: int, titulo: str, widget) -> None:
+            tb.Label(filtros, text=titulo, style="Suave.TLabel").grid(row=0, column=columna, sticky="w", padx=(0, 8))
+            widget.grid(row=1, column=columna, sticky="ew", padx=(0, 8))
+
+        self.combo_tar_especialidad = tb.Combobox(filtros, state="readonly", width=16)
+        self.combo_tar_tarifario = tb.Combobox(filtros, state="readonly", width=14)
+        self.combo_tar_mes = tb.Combobox(filtros, state="readonly", width=10)
+        self.var_tar_buscar = tb.StringVar()
+        self.entry_tar_buscar = tb.Entry(filtros, textvariable=self.var_tar_buscar)
+        campo(0, "Especialidad", self.combo_tar_especialidad)
+        campo(1, "Tarifario", self.combo_tar_tarifario)
+        campo(2, "Vigentes en", self.combo_tar_mes)
+        campo(3, "Buscar por código o nombre", self.entry_tar_buscar)
+
+        self.combo_tar_especialidad.bind("<<ComboboxSelected>>", lambda e: self._tarifas_cambio_especialidad())
+        self.combo_tar_tarifario.bind("<<ComboboxSelected>>", lambda e: self.refrescar_tarifas())
+        self.combo_tar_mes.bind("<<ComboboxSelected>>", lambda e: self.refrescar_tarifas())
+        self.var_tar_buscar.trace_add("write", lambda *a: self.refrescar_tarifas())
+
+        self.lbl_tar_aviso = tb.Label(pagina, text="", style="Aviso.TLabel", justify="left")
+        self.lbl_tar_aviso.grid(row=2, column=0, sticky="ew", pady=(0, 6))
+        self.lbl_tar_aviso.grid_remove()
+        self._ajustar_texto(self.lbl_tar_aviso, pagina, margen=40)
+
+        cuerpo = tb.Frame(pagina)
+        cuerpo.grid(row=3, column=0, sticky="nsew")
+        cuerpo.columnconfigure(0, weight=1)
+        cuerpo.rowconfigure(0, weight=1)
+
+        self.tabla_tarifas = tb.Treeview(cuerpo, columns=("codigo", "nombre", "valor", "desde"), show="headings", height=8)
+        for clave, titulo, ancho, ancla, estirar in (
+            ("codigo", "Código", 90, "w", False),
+            ("nombre", "Procedimiento", 260, "w", True),
+            ("valor", "Valor", 110, "e", False),
+            ("desde", "Vigente desde", 110, "center", False),
+        ):
+            self.tabla_tarifas.heading(clave, text=titulo, anchor=ancla)
+            self.tabla_tarifas.column(clave, width=ancho, minwidth=70, anchor=ancla, stretch=estirar)
+        self.tabla_tarifas.grid(row=0, column=0, sticky="nsew")
+        barra = tb.Scrollbar(cuerpo, orient=VERTICAL, command=self.tabla_tarifas.yview)
+        barra.grid(row=0, column=1, sticky="ns")
+        self.tabla_tarifas.configure(yscrollcommand=barra.set)
+        self.tabla_tarifas.bind("<<TreeviewSelect>>", lambda e: self._mostrar_historial_codigo())
+
+        lateral = tb.Frame(cuerpo, style="Tarjeta.TFrame", padding=10)
+        lateral.grid(row=0, column=2, sticky="ns", padx=(10, 0))
+        lateral.columnconfigure(0, weight=1)
+        lateral.rowconfigure(1, weight=1)
+        self.lbl_tar_historial = tb.Label(
+            lateral, text="Historial del código", style="TarjetaTitulo.TLabel", wraplength=250, justify="left"
         )
-        aviso.grid(row=1, column=0, sticky="ew")
-        self._ajustar_texto(aviso, marco)
+        self.lbl_tar_historial.grid(row=0, column=0, sticky="w")
+        self.tabla_tar_historial = tb.Treeview(
+            lateral, columns=("desde", "hasta", "valor"), show="headings", height=6
+        )
+        for clave, titulo, ancho, ancla in (
+            ("desde", "Desde", 82, "center"),
+            ("hasta", "Hasta", 82, "center"),
+            ("valor", "Valor", 90, "e"),
+        ):
+            self.tabla_tar_historial.heading(clave, text=titulo, anchor=ancla)
+            self.tabla_tar_historial.column(clave, width=ancho, minwidth=60, anchor=ancla, stretch=False)
+        self.tabla_tar_historial.grid(row=1, column=0, sticky="nsew", pady=(8, 0))
+        tb.Label(
+            lateral,
+            text="Elige un código de la tabla para ver cómo cambió su valor. Los valores anteriores nunca se borran.",
+            style="TarjetaSuave.TLabel",
+            wraplength=250,
+            justify="left",
+        ).grid(row=2, column=0, sticky="w", pady=(8, 0))
+
+        self.lbl_tar_resumen = tb.Label(pagina, text="", style="Suave.TLabel")
+        self.lbl_tar_resumen.grid(row=4, column=0, sticky="w", pady=(6, 0))
         return pagina
+
+    def abrir_tarifas(self) -> None:
+        """Abre la base de tarifas la primera vez y deja los filtros listos."""
+        if self.consulta_tarifas is None:
+            try:
+                self.consulta_tarifas = ConsultaTarifas()
+            except Exception as exc:  # noqa: BLE001 - un problema con la base no debe cerrar la ventana
+                self._aviso_tarifas(f"No se pudo abrir la base de tarifas: {exc}")
+                self.log(f"No se pudo abrir la base de tarifas: {exc}", "error")
+                return
+            self.combo_tar_especialidad.config(values=self.consulta_tarifas.especialidades())
+            meses = meses_para_elegir()
+            self.combo_tar_mes.config(values=meses)
+            self.combo_tar_mes.set(texto_mes(datetime.now().year, datetime.now().month))
+            actual = self.get_especialidad()
+            self.combo_tar_especialidad.set(
+                actual if actual in self.consulta_tarifas.especialidades() else self.consulta_tarifas.especialidades()[0]
+            )
+            self._tarifas_cambio_especialidad()
+            return
+        self.refrescar_tarifas()
+
+    def _aviso_tarifas(self, texto: str) -> None:
+        if texto:
+            self.lbl_tar_aviso.config(text=texto)
+            self.lbl_tar_aviso.grid()
+        else:
+            self.lbl_tar_aviso.grid_remove()
+
+    def _tarifas_cambio_especialidad(self) -> None:
+        if self.consulta_tarifas is None:
+            return
+        tarifarios = self.consulta_tarifas.tarifarios(self.combo_tar_especialidad.get())
+        self._tarifarios_por_nombre = {NOMBRES_TARIFARIO.get(t, t.title()): t for t in tarifarios}
+        self.combo_tar_tarifario.config(values=list(self._tarifarios_por_nombre))
+        self.combo_tar_tarifario.set(next(iter(self._tarifarios_por_nombre)))
+        self.refrescar_tarifas()
+
+    def refrescar_tarifas(self) -> None:
+        if self.consulta_tarifas is None:
+            return
+        especialidad = self.combo_tar_especialidad.get()
+        tarifario = getattr(self, "_tarifarios_por_nombre", {}).get(self.combo_tar_tarifario.get(), "NORMAL")
+        mes = self.combo_tar_mes.get()
+        texto = self.var_tar_buscar.get()
+        try:
+            fecha = fecha_de_mes(mes)
+            todas = self.consulta_tarifas.filas(especialidad, tarifario, fecha)
+            filas = self.consulta_tarifas.filas(especialidad, tarifario, fecha, texto) if texto.strip() else todas
+        except Exception as exc:  # noqa: BLE001
+            self._aviso_tarifas(f"No se pudieron leer las tarifas: {exc}")
+            return
+
+        self.tabla_tarifas.delete(*self.tabla_tarifas.get_children())
+        self.tabla_tar_historial.delete(*self.tabla_tar_historial.get_children())
+        self.lbl_tar_historial.config(text="Historial del código")
+        self._filas_tarifas = {}
+        for fila in filas:
+            self._filas_tarifas[fila.codigo] = fila
+            self.tabla_tarifas.insert(
+                "", END, iid=fila.codigo, values=(fila.codigo, fila.nombre, fila.valor_texto, fila.desde)
+            )
+
+        if not todas:
+            self._aviso_tarifas(
+                "Esta especialidad no tiene tarifas guardadas para este tarifario y mes. "
+                "Se cargan al liquidar con la hoja de tarifas del Excel; la importación desde esta pantalla llega en el siguiente paso."
+            )
+        elif not filas:
+            self._aviso_tarifas("Ningún código coincide con la búsqueda.")
+        else:
+            self._aviso_tarifas("")
+        self.lbl_tar_resumen.config(
+            text=self.consulta_tarifas.resumen(len(filas), len(todas), tarifario, mes, texto)
+        )
+
+    def _mostrar_historial_codigo(self) -> None:
+        seleccion = self.tabla_tarifas.selection()
+        if not seleccion or self.consulta_tarifas is None:
+            return
+        codigo = seleccion[0]
+        tarifario = getattr(self, "_tarifarios_por_nombre", {}).get(self.combo_tar_tarifario.get(), "NORMAL")
+        try:
+            vigencias = self.consulta_tarifas.historial(self.combo_tar_especialidad.get(), tarifario, codigo)
+        except Exception as exc:  # noqa: BLE001
+            self._aviso_tarifas(f"No se pudo leer el historial: {exc}")
+            return
+        self.lbl_tar_historial.config(text=f"Historial del código {codigo}")
+        self.tabla_tar_historial.delete(*self.tabla_tar_historial.get_children())
+        for vigencia in vigencias:
+            self.tabla_tar_historial.insert(
+                "", END, values=(vigencia.desde, vigencia.hasta_texto, vigencia.valor_texto)
+            )
 
     # =============================
     # PÁGINA: HISTORIAL

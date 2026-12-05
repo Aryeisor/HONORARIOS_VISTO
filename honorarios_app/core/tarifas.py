@@ -299,6 +299,46 @@ class AlmacenTarifas:
             ).fetchall()
         return {f["codigo"]: f["nombre"] for f in filas}
 
+    def especialidades(self) -> list[str]:
+        """Especialidades (en mayúsculas, como se guardan) que tienen alguna tarifa."""
+        with self._conectar() as con:
+            filas = con.execute("SELECT DISTINCT especialidad FROM tarifas ORDER BY especialidad").fetchall()
+        return [f["especialidad"] for f in filas]
+
+    def tarifarios(self, especialidad: str) -> list[str]:
+        """Tarifarios que tienen alguna tarifa para la especialidad."""
+        with self._conectar() as con:
+            filas = con.execute(
+                "SELECT DISTINCT tarifario FROM tarifas WHERE especialidad=? ORDER BY tarifario",
+                (_clave(especialidad, "La especialidad"),),
+            ).fetchall()
+        return [f["tarifario"] for f in filas]
+
+    def vigentes(
+        self,
+        especialidad: str,
+        fecha: date | datetime | str,
+        tarifario: str = TARIFARIO_NORMAL,
+    ) -> list[dict]:
+        """Tarifas vigentes en la fecha, con código, nombre, valor y vigencia, ordenadas por código.
+
+        Si la vigencia actual no trae nombre, se usa el último nombre que tuvo el código.
+        """
+        dia = _fecha_iso(fecha)
+        with self._conectar() as con:
+            filas = con.execute(
+                "SELECT t.codigo AS codigo, t.valor AS valor, "
+                "t.vigente_desde AS vigente_desde, t.vigente_hasta AS vigente_hasta, "
+                "COALESCE(NULLIF(t.nombre, ''), (SELECT n.nombre FROM tarifas n "
+                "  WHERE n.especialidad=t.especialidad AND n.tarifario=t.tarifario "
+                "  AND n.codigo=t.codigo AND n.nombre<>'' "
+                "  ORDER BY n.vigente_desde DESC, n.id DESC LIMIT 1), '') AS nombre "
+                "FROM tarifas t WHERE t.especialidad=? AND t.tarifario=? "
+                "AND t.vigente_desde<=? AND (t.vigente_hasta IS NULL OR ?<t.vigente_hasta)",
+                (_clave(especialidad, "La especialidad"), _clave(tarifario, "El tarifario"), dia, dia),
+            ).fetchall()
+        return [dict(f) for f in filas]
+
     def hay_tarifas(
         self,
         especialidad: str,
