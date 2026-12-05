@@ -127,4 +127,34 @@ def test_al_terminar_se_muestra_el_panel_de_resultado_y_se_oculta_al_empezar(tmp
     assert vista.paneles[0] is None  # al empezar se oculta el panel de la liquidación anterior
     panel = vista.paneles[-1]
     assert panel is not None and panel.especialidad == "Neurocirugía"
-    assert any("No facturables" in linea for linea in panel.lineas)
+    assert any(linea.startswith("Pendientes x fact:") for linea in panel.lineas)
+
+
+def test_una_liquidacion_terminada_queda_en_el_historial_guardado(tmp_path):
+    from honorarios_app.core.processor import ProcessResult
+
+    vista = VentanaFalsa("x.xlsx", str(tmp_path))
+    controlador = AppController(vista)
+    resultado = ProcessResult(
+        success=True, specialty="Pediatría", input_file="e.xlsx", output_file="s.xlsx",
+        registros=7, no_facturables=1, mes_tarifa="08/2026", pendientes=2,
+    )
+    controlador._terminar_proceso(resultado)
+
+    guardadas = controlador.almacen_liquidaciones().listar()
+    assert len(guardadas) == 1
+    assert (guardadas[0].especialidad, guardadas[0].mes_texto, guardadas[0].registros, guardadas[0].pendientes) == ("Pediatría", "08/2026", 7, 2)
+    assert guardadas[0].total_pagado is None and not guardadas[0].terminado
+
+
+def test_si_el_historial_falla_la_liquidacion_igual_termina_y_se_avisa(tmp_path, monkeypatch):
+    from honorarios_app.core.processor import ProcessResult
+
+    vista = VentanaFalsa("x.xlsx", str(tmp_path))
+    registros = []
+    vista.log = lambda mensaje, tipo="info": registros.append((tipo, mensaje))
+    controlador = AppController(vista)
+    monkeypatch.setattr(controlador, "almacen_liquidaciones", lambda: (_ for _ in ()).throw(OSError("disco lleno")))
+    controlador._terminar_proceso(ProcessResult(success=True, specialty="Pediatría", output_file="s.xlsx"))
+    assert any(tipo == "warn" and "historial" in m for tipo, m in registros)
+    assert vista.infos and vista.infos[-1][0] == "Proceso completado"

@@ -51,6 +51,28 @@ class _DialogoBase(tb.Toplevel):
             self.lbl_error.grid()
         else:
             self.lbl_error.grid_remove()
+        self._ajustar_tamano()
+
+    def _ajustar_tamano(self) -> None:
+        """Hace que el mensaje de error quepa en el ancho del diálogo y que la ventana crezca
+        a lo alto que necesite, para que los botones nunca queden tapados."""
+        try:
+            self.update_idletasks()
+            ancho = self.winfo_width()
+            if self.lbl_error.winfo_manager():
+                # El ancho útil es el de la etiqueta menos su relleno interno; con holgura
+                # para que ninguna letra (p. ej. la «ó») quede cortada en el borde.
+                util = self.lbl_error.winfo_width() - 40
+                if util < 120:
+                    util = ancho - 90
+                self.lbl_error.config(wraplength=max(120, util))
+                self.update_idletasks()
+            alto = max(self.winfo_height(), self.winfo_reqheight())
+            if self.winfo_ismapped() and alto != self.winfo_height():
+                y = min(self.winfo_y(), max(0, self.winfo_screenheight() - alto - 40))
+                self.geometry(f"{ancho}x{alto}+{self.winfo_x()}+{y}")
+        except Exception:
+            pass
 
     def _confirmar(self, propuesta: Propuesta) -> bool:
         return messagebox.askyesno(propuesta.titulo, propuesta.texto_confirmacion(), parent=self)
@@ -69,7 +91,7 @@ class DialogoFormulario(_DialogoBase):
         padre,
         titulo: str,
         descripcion: str,
-        campos: list[tuple[str, str, str]],
+        campos: list[tuple],
         preparar: Callable[[dict], Propuesta],
         al_guardar: Callable[[str], None],
         texto_boton: str = "Revisar y guardar",
@@ -88,10 +110,13 @@ class DialogoFormulario(_DialogoBase):
         )
         fila = 2
         primero = None
-        for clave, etiqueta, inicial in campos:
+        for campo in campos:
+            # (clave, etiqueta, valor inicial) y, si el texto no debe verse (claves), un cuarto valor True
+            clave, etiqueta, inicial = campo[:3]
+            secreto = len(campo) > 3 and bool(campo[3])
             tb.Label(self.marco, text=etiqueta, style="Suave.TLabel").grid(row=fila, column=0, sticky="w")
             variable = tb.StringVar(value=inicial)
-            entrada = tb.Entry(self.marco, textvariable=variable, width=ancho_campo)
+            entrada = tb.Entry(self.marco, textvariable=variable, width=ancho_campo, show="•" if secreto else "")
             entrada.grid(row=fila + 1, column=0, sticky="ew", pady=(2, 10))
             entrada.bind("<Return>", lambda e: self._guardar())
             self._variables[clave] = variable

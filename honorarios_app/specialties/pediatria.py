@@ -1920,9 +1920,19 @@ class PediatriaVistos(BaseVistos):
             "PENDIENTES X FACT",
         ]
 
+        # Lo que el Historial llama "Pendientes x fact": las filas con datos de la hoja PENDIENTES X FACT
+        pendientes_total = 0
+        if getattr(self, "df_pendientes", None) is not None and not self.df_pendientes.empty:
+            pendientes_total = int(
+                self.df_pendientes["TIPO"].astype(str).eq("DATA").sum()
+                if "TIPO" in self.df_pendientes.columns
+                else len(self.df_pendientes)
+            )
+
         return {
             "registros": registros,
             "no_facturables": no_fact_cons + no_fact_inter,
+            "pendientes_total": pendientes_total,
             "hojas_generadas": hojas_generadas,
             "output_file_name": Path(output_file).name,
         }

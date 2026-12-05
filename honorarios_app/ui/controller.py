@@ -13,6 +13,7 @@ from tkinter import filedialog
 import pandas as pd
 
 from honorarios_app.config.constants import APP_TITLE
+from honorarios_app.core.liquidaciones import AlmacenLiquidaciones
 from honorarios_app.core.panel_resultado import construir_panel
 from honorarios_app.core.processor import Processor
 from honorarios_app.services.specialty_factory import (
@@ -28,6 +29,7 @@ class AppController:
         self.ultimo_archivo_generado: str = ""
         self.ultimo_resultado = None
         self.historial_procesos: list[dict] = []
+        self._almacen_liquidaciones: AlmacenLiquidaciones | None = None
         self._cola: queue.Queue = queue.Queue()
         self._proceso_activo = False
 
@@ -299,7 +301,7 @@ class AppController:
 
         self.view.set_especialidad_metric(result.specialty)
         self.view.set_registros_metric(result.registros)
-        self.view.set_no_fact_metric(result.no_facturables)
+        self.view.set_no_fact_metric(result.pendientes if result.pendientes is not None else result.no_facturables)
         self.view.set_estado("Finalizado")
         self.view.mostrar_panel_resultado(construir_panel(result))
 
@@ -322,6 +324,7 @@ class AppController:
             no_facturables=result.no_facturables,
             success=result.success,
         )
+        self._registrar_liquidacion(result)
 
         mensaje = "El procesamiento ha finalizado correctamente."
         if result.avisos:
@@ -445,6 +448,27 @@ class AppController:
     # =============================
     # SOPORTE INTERNO
     # =============================
+    def almacen_liquidaciones(self) -> AlmacenLiquidaciones:
+        """Base donde queda el historial de liquidaciones (se abre la primera vez que se usa)."""
+        if self._almacen_liquidaciones is None:
+            self._almacen_liquidaciones = AlmacenLiquidaciones()
+        return self._almacen_liquidaciones
+
+    def _registrar_liquidacion(self, result) -> None:
+        """Guarda la liquidación en el historial. Si falla, se avisa en la bitácora: la liquidación ya terminó bien."""
+        try:
+            self.almacen_liquidaciones().registrar(
+                especialidad=result.specialty,
+                mes_texto=result.mes_tarifa,
+                archivo_entrada=result.input_file,
+                archivo_salida=result.output_file,
+                registros=result.registros,
+                no_facturables=result.no_facturables,
+                pendientes=result.pendientes if result.pendientes is not None else result.no_facturables,
+            )
+        except Exception as exc:  # noqa: BLE001 - el historial no debe estropear una liquidación terminada
+            self.view.log(f"No se pudo guardar la liquidación en el historial: {exc}", "warn")
+
     def _guardar_historial(
         self,
         specialty: str,

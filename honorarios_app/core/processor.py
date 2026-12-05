@@ -134,8 +134,11 @@ class Processor:
             sin_tarifa = sorted(getattr(processor_instance, "codigos_sin_tarifa", None) or [])
             result.codigos_sin_tarifa = list(sin_tarifa)
             result.mes_tarifa = self._mes_de_tarifa(processor_instance)
-            if "pendientes_count" in specialty_result:
-                result.pendientes = int(specialty_result["pendientes_count"])
+            # "Pendientes x fact": el número de la hoja PENDIENTES X FACT (cada especialidad lo entrega a su manera)
+            for clave in ("pendientes_total", "pendientes_count"):
+                if clave in specialty_result:
+                    result.pendientes = int(specialty_result[clave])
+                    break
             if sin_tarifa:
                 aviso = (
                     f"{len(sin_tarifa)} código(s) sin tarifa en la base: {', '.join(sin_tarifa)}. "

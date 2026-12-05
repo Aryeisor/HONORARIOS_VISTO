@@ -16,12 +16,15 @@ from honorarios_app.core.consulta_tarifas import (
     texto_mes,
 )
 from honorarios_app.core.edicion_tarifas import EdicionTarifas, formatear_fecha
-from honorarios_app.core.tarifas import TARIFARIO_FIJO
+from honorarios_app.core.liquidaciones import LARGO_MINIMO_CLAVE, fecha_para_mostrar, formatear_total
+from honorarios_app.core.pendientes import leer_pendientes
+from honorarios_app.core.tarifas import TARIFARIO_FIJO, ErrorTarifas
 from honorarios_app.config.preferencias import guardar_preferencias, cargar_preferencias
 from honorarios_app.services.specialty_factory import get_all_specialties
 from honorarios_app.specialties.registro import requiere_prevalidacion_formulario
 from honorarios_app.ui.ayuda_texto import GUIA_RAPIDA
 from honorarios_app.ui.controller import AppController
+from honorarios_app.ui.dialogos_historial import DialogoAuditoria, DialogoPendientes
 from honorarios_app.ui.dialogos_tarifas import DialogoFormulario, DialogoImportar
 from honorarios_app.ui.paleta import MODO_CLARO, MODO_OSCURO, paleta, tema_de_modo
 
@@ -928,70 +931,262 @@ class MainWindow:
     # PÁGINA: HISTORIAL
     # =============================
     def _crear_pagina_historial(self) -> tb.Frame:
-        pagina = tb.Frame(self.zona, padding=(18, 14))
+        self._filas_historial: dict[str, object] = {}
+        pagina = tb.Frame(self.zona, padding=(16, 8))
         pagina.columnconfigure(0, weight=1)
-        pagina.rowconfigure(2, weight=1)
+        pagina.rowconfigure(3, weight=1)
         tb.Label(pagina, text="Historial", style="Titulo.TLabel").grid(row=0, column=0, sticky="w")
         tb.Label(
             pagina,
-            text="Liquidaciones hechas desde que se abrió el programa. El historial completo, con filtros y totales, llega en un paso posterior.",
+            text=(
+                "Cada liquidación queda guardada. Cuando termines de pagar, escribe el Total pagado con «Editar total» "
+                "y márcala «Terminado» para dejarlo quieto. El Excel se puede abrir y modificar siempre."
+            ),
             style="Suave.TLabel",
-        ).grid(row=1, column=0, sticky="w", pady=(2, 10))
+            wraplength=900,
+            justify="left",
+        ).grid(row=1, column=0, sticky="w", pady=(2, 8))
 
-        columnas = ("fecha", "especialidad", "registros", "no_fact", "estado")
+        filtros = tb.Frame(pagina)
+        filtros.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(0, 6))
+        self.combo_hist_especialidad = tb.Combobox(filtros, state="readonly", width=16, values=["Todas"])
+        self.combo_hist_mes = tb.Combobox(filtros, state="readonly", width=12, values=["Todos"])
+        self.combo_hist_mes_hecha = tb.Combobox(filtros, state="readonly", width=12, values=["Todos"])
+        self.combo_hist_estado = tb.Combobox(filtros, state="readonly", width=12, values=["Todos", "En edición", "Terminado"])
+        for columna, (titulo, combo) in enumerate(
+            (
+                ("Especialidad", self.combo_hist_especialidad),
+                ("Mes liquidado", self.combo_hist_mes),
+                ("Mes en que se hizo", self.combo_hist_mes_hecha),
+                ("Estado", self.combo_hist_estado),
+            )
+        ):
+            tb.Label(filtros, text=titulo, style="Suave.TLabel").grid(row=0, column=columna, sticky="w", padx=(0, 8))
+            combo.grid(row=1, column=columna, sticky="w", padx=(0, 8))
+            combo.set("Todas" if columna == 0 else "Todos")
+            combo.bind("<<ComboboxSelected>>", lambda e: self.refrescar_historial())
+
+        columnas = ("fecha", "especialidad", "mes", "registros", "pendientes", "total_app", "total_pagado", "estado")
         self.tabla_historial = tb.Treeview(pagina, columns=columnas, show="headings", height=10)
-        for clave, titulo, ancho, ancla in (
-            ("fecha", "Fecha", 170, "w"),
-            ("especialidad", "Especialidad", 220, "w"),
-            ("registros", "Registros", 110, "center"),
-            ("no_fact", "No facturables", 130, "center"),
-            ("estado", "Estado", 110, "center"),
+        for clave, titulo, ancho, ancla, estirar in (
+            ("fecha", "Hecha el", 130, "w", False),
+            ("especialidad", "Especialidad", 140, "w", True),
+            ("mes", "Mes liquidado", 100, "center", False),
+            ("registros", "Registros", 80, "center", False),
+            ("pendientes", "Pendientes x fact", 120, "center", False),
+            ("total_app", "Total de la app", 120, "e", False),
+            ("total_pagado", "Total pagado", 120, "e", False),
+            ("estado", "Estado", 90, "center", False),
         ):
             self.tabla_historial.heading(clave, text=titulo, anchor=ancla)
-            self.tabla_historial.column(clave, width=ancho, minwidth=80, anchor=ancla, stretch=True)
-        self.tabla_historial.grid(row=2, column=0, sticky="nsew")
+            self.tabla_historial.column(clave, width=ancho, minwidth=60, anchor=ancla, stretch=estirar)
+        self.tabla_historial.grid(row=3, column=0, sticky="nsew")
         barra = tb.Scrollbar(pagina, orient=VERTICAL, command=self.tabla_historial.yview)
-        barra.grid(row=2, column=1, sticky="ns")
+        barra.grid(row=3, column=1, sticky="ns")
         self.tabla_historial.configure(yscrollcommand=barra.set)
+        self.tabla_historial.bind("<<TreeviewSelect>>", lambda e: self._actualizar_botones_historial())
+
+        self.lbl_hist_totales = tb.Label(pagina, text="", style="Estado.TLabel")
+        self.lbl_hist_totales.grid(row=4, column=0, columnspan=2, sticky="w", pady=(6, 0))
 
         pie = tb.Frame(pagina)
-        pie.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(10, 0))
-        self.btn_abrir_historial = tb.Button(
-            pie,
-            text="Abrir archivo seleccionado",
-            style="Suave.TButton",
-            command=self._abrir_archivo_historial,
+        pie.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        self.btn_hist_editar = tb.Button(pie, text="Editar total", style="Primario.TButton", command=self._hist_editar_total)
+        self.btn_hist_terminar = tb.Button(pie, text="Terminado", style="Suave.TButton", command=self._hist_terminar_o_reabrir)
+        self.btn_hist_abrir = tb.Button(pie, text="Abrir archivo", style="Suave.TButton", command=self._abrir_archivo_historial)
+        self.btn_hist_pendientes = tb.Button(
+            pie, text="Pendientes por facturar", style="Suave.TButton", command=self._hist_ver_pendientes
         )
-        self.btn_abrir_historial.pack(side=LEFT)
-        self._filas_historial: dict[str, dict] = {}
+        self.btn_hist_registro = tb.Button(pie, text="Registro de cambios", style="Suave.TButton", command=self._hist_ver_registro)
+        self.btn_hist_clave = tb.Button(pie, text="Clave…", style="Suave.TButton", command=self._hist_clave)
+        for boton in (self.btn_hist_editar, self.btn_hist_terminar, self.btn_hist_abrir,
+                      self.btn_hist_pendientes, self.btn_hist_registro, self.btn_hist_clave):
+            boton.pack(side=LEFT, padx=(0, 8))
+        ToolTip(self.btn_hist_editar, "Escribe o cambia el total pagado de la liquidación elegida.", lambda: self.colores)
+        ToolTip(
+            self.btn_hist_terminar,
+            "Terminado deja el total quieto. Una liquidación Terminada solo se reabre con la clave.",
+            lambda: self.colores,
+        )
+        ToolTip(self.btn_hist_pendientes, "Muestra la hoja PENDIENTES X FACT de la liquidación elegida.", lambda: self.colores)
+        ToolTip(
+            self.btn_hist_registro,
+            "Cada cambio de total, terminado, reapertura e intento fallido de clave, con fecha, hora y usuario.",
+            lambda: self.colores,
+        )
+        ToolTip(self.btn_hist_clave, "Crea o cambia la clave que reabre las liquidaciones Terminadas.", lambda: self.colores)
+        self._actualizar_botones_historial()
         return pagina
 
+    def _almacen_liq(self):
+        """La base del historial; si no se puede abrir, avisa y devuelve None."""
+        try:
+            return self.controller.almacen_liquidaciones()
+        except Exception as exc:  # noqa: BLE001 - un problema con la base no debe cerrar la ventana
+            self.mostrar_error(f"No se pudo abrir el historial: {exc}")
+            return None
+
     def refrescar_historial(self) -> None:
+        almacen = self._almacen_liq()
+        if almacen is None:
+            return
+        seleccion = self.tabla_historial.selection()
+        # los filtros ofrecen solo lo que existe en el historial
+        esp = self.combo_hist_especialidad.get()
+        mes = self.combo_hist_mes.get()
+        mes_hecha = self.combo_hist_mes_hecha.get()
+        self.combo_hist_especialidad.config(values=["Todas", *almacen.especialidades()])
+        self.combo_hist_mes.config(values=["Todos", *almacen.meses()])
+        self.combo_hist_mes_hecha.config(values=["Todos", *almacen.meses_hechas()])
+        try:
+            filas = almacen.listar(
+                especialidad=None if esp in ("", "Todas") else esp,
+                mes=None if mes in ("", "Todos") else mes,
+                mes_hecha=None if mes_hecha in ("", "Todos") else mes_hecha,
+                estado=None if self.combo_hist_estado.get() in ("", "Todos") else self.combo_hist_estado.get(),
+            )
+        except Exception as exc:  # noqa: BLE001
+            self.mostrar_error(f"No se pudo leer el historial: {exc}")
+            return
         self.tabla_historial.delete(*self.tabla_historial.get_children())
         self._filas_historial = {}
-        for indice, item in enumerate(reversed(self.controller.historial_procesos)):
-            identificador = str(indice)
-            self._filas_historial[identificador] = item
+        for fila in filas:
+            identificador = str(fila.id)
+            self._filas_historial[identificador] = fila
             self.tabla_historial.insert(
-                "",
-                END,
-                iid=identificador,
+                "", END, iid=identificador,
                 values=(
-                    item.get("timestamp", ""),
-                    item.get("specialty", ""),
-                    item.get("registros", ""),
-                    item.get("no_facturables", ""),
-                    "Correcto" if item.get("success") else "Error",
+                    fecha_para_mostrar(fila.creado_en), fila.especialidad, fila.mes_texto, fila.registros,
+                    "—" if fila.pendientes is None else fila.pendientes,
+                    formatear_total(fila.total_app), formatear_total(fila.total_pagado), fila.estado,
                 ),
             )
+        for identificador in seleccion:
+            if self.tabla_historial.exists(identificador):
+                self.tabla_historial.selection_set(identificador)
+        self.lbl_hist_totales.config(text=almacen.totales(filas).texto() if filas else "Todavía no hay liquidaciones guardadas.")
+        self._actualizar_botones_historial()
+
+    def _hist_elegida(self):
+        seleccion = self.tabla_historial.selection()
+        return self._filas_historial.get(seleccion[0]) if seleccion else None
+
+    def _actualizar_botones_historial(self) -> None:
+        fila = self._hist_elegida()
+        hay = fila is not None
+        self.btn_hist_editar.config(state="normal" if hay and not fila.terminado else "disabled")
+        self.btn_hist_terminar.config(
+            text="Reabrir…" if hay and fila.terminado else "Terminado",
+            state="normal" if hay else "disabled",
+        )
+        self.btn_hist_abrir.config(state="normal" if hay else "disabled")
+        self.btn_hist_pendientes.config(state="normal" if hay else "disabled")
+        self.btn_hist_registro.config(state="normal")
+
+    def _hist_despues_de_guardar(self, mensaje: str) -> None:
+        self.log(mensaje, "info")
+        self.refrescar_historial()
+        self.mostrar_info("Historial", mensaje)
+
+    def _hist_editar_total(self) -> None:
+        fila, almacen = self._hist_elegida(), self._almacen_liq()
+        if fila is None or almacen is None:
+            return
+        inicial = "" if fila.total_pagado is None else f"{fila.total_pagado:.0f}"
+        DialogoFormulario(
+            self.root,
+            "Total pagado",
+            f"{fila.especialidad} · {fila.mes_texto or 'mes sin definir'}\nTotal de la app (referencia): {formatear_total(fila.total_app)}",
+            [("valor", "Total pagado (pesos)", inicial)],
+            lambda v: almacen.preparar_total(fila.id, v["valor"]),
+            self._hist_despues_de_guardar,
+        )
+
+    def _hist_terminar_o_reabrir(self) -> None:
+        fila, almacen = self._hist_elegida(), self._almacen_liq()
+        if fila is None or almacen is None:
+            return
+        if not fila.terminado:
+            try:
+                propuesta = almacen.preparar_terminar(fila.id)
+            except ErrorTarifas as exc:
+                self.mostrar_error(str(exc))
+                return
+            if self.confirmar(propuesta.titulo, propuesta.texto_confirmacion()):
+                try:
+                    self._hist_despues_de_guardar(propuesta.aplicar())
+                except ErrorTarifas as exc:
+                    self.mostrar_error(str(exc))
+            return
+        if not almacen.hay_clave():
+            self.mostrar_info("Reabrir", "Todavía no hay clave. Créala primero con el botón «Clave…».")
+            return
+        DialogoFormulario(
+            self.root,
+            "Reabrir liquidación",
+            f"{fila.especialidad} · {fila.mes_texto or 'mes sin definir'}\nEscribe la clave para volver a editar el total.",
+            [("clave", "Clave", "", True)],
+            lambda v: almacen.preparar_reabrir(fila.id, v["clave"]),
+            self._hist_despues_de_guardar,
+            texto_boton="Reabrir",
+        )
+
+    def _hist_clave(self) -> None:
+        almacen = self._almacen_liq()
+        if almacen is None:
+            return
+        if not almacen.hay_clave():
+            DialogoFormulario(
+                self.root,
+                "Crear clave",
+                f"Es la clave que reabre las liquidaciones Terminadas. Mínimo {LARGO_MINIMO_CLAVE} caracteres. "
+                "Se guarda cifrada: el programa no puede mostrarla después, así que anótala en un lugar seguro.",
+                [("nueva", "Clave nueva", "", True), ("confirmacion", "Repite la clave", "", True)],
+                lambda v: almacen.preparar_crear_clave(v["nueva"], v["confirmacion"]),
+                self._hist_despues_de_guardar,
+                texto_boton="Crear clave",
+            )
+            return
+        DialogoFormulario(
+            self.root,
+            "Cambiar clave",
+            "Escribe la clave actual y la nueva.",
+            [("actual", "Clave actual", "", True), ("nueva", "Clave nueva", "", True), ("confirmacion", "Repite la clave nueva", "", True)],
+            lambda v: almacen.preparar_cambiar_clave(v["actual"], v["nueva"], v["confirmacion"]),
+            self._hist_despues_de_guardar,
+            texto_boton="Cambiar clave",
+        )
+
+    def _hist_ver_registro(self) -> None:
+        fila, almacen = self._hist_elegida(), self._almacen_liq()
+        if almacen is None:
+            return
+        if fila is not None:
+            DialogoAuditoria(
+                self.root, almacen.auditoria(fila.id),
+                f"Cambios de {fila.especialidad} · {fila.mes_texto or 'mes sin definir'}.",
+            )
+        else:
+            DialogoAuditoria(self.root, almacen.auditoria(), "Cambios de todas las liquidaciones (elige una fila para ver solo la suya).")
+
+    def _hist_ver_pendientes(self) -> None:
+        fila = self._hist_elegida()
+        if fila is None:
+            self.mostrar_info("Historial", "Elige una fila de la tabla para ver sus pendientes por facturar.")
+            return
+        try:
+            hoja = leer_pendientes(fila.archivo_salida)
+        except ErrorTarifas as exc:
+            self.mostrar_error(str(exc))
+            return
+        DialogoPendientes(self.root, f"{fila.especialidad} · {fila.mes_texto or 'mes sin definir'}", hoja)
 
     def _abrir_archivo_historial(self) -> None:
-        seleccion = self.tabla_historial.selection()
-        if not seleccion:
+        fila = self._hist_elegida()
+        if fila is None:
             self.mostrar_info("Historial", "Elige una fila de la tabla para abrir su archivo.")
             return
-        item = self._filas_historial.get(seleccion[0], {})
-        self.controller.abrir_archivo(item.get("output_file", ""))
+        self.controller.abrir_archivo(fila.archivo_salida)
 
     # =============================
     # PÁGINA: AYUDA
@@ -1228,7 +1423,7 @@ class MainWindow:
         self.lbl_resumen.config(
             text=(
                 f"{self._especialidad_resumen} · Registros: {self._registros_resumen} · "
-                f"No facturables: {self._no_fact_resumen}"
+                f"Pendientes x fact: {self._no_fact_resumen}"
             )
         )
 
