@@ -17,6 +17,7 @@ from honorarios_app.core.consulta_tarifas import (
 )
 from honorarios_app.core.edicion_tarifas import EdicionTarifas, formatear_fecha
 from honorarios_app.core.liquidaciones import LARGO_MINIMO_CLAVE, fecha_para_mostrar, formatear_total
+from honorarios_app.config.constants import APP_VERSION
 from honorarios_app.core.pendientes import leer_pendientes
 from honorarios_app.core.tarifas import TARIFARIO_FIJO, ErrorTarifas
 from honorarios_app.config.preferencias import guardar_preferencias, cargar_preferencias
@@ -1283,7 +1284,7 @@ class MainWindow:
     def _crear_footer(self) -> None:
         footer = tb.Label(
             self.root,
-            text="Derechos de autor: MIGUEL ANGEL MADARIAGA CANTOR. 2026 VERSION 1",
+            text=f"Derechos de autor: MIGUEL ANGEL MADARIAGA CANTOR. 2026 VERSION {APP_VERSION}",
             anchor="center",
             style="Pie.TLabel",
             padding=(5, 3),

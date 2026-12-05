@@ -224,9 +224,9 @@ pyinstaller HONORARIOS_APP_VISTO.spec
 
 > El `.exe` **no incluye** las bases de datos: la carpeta `datos/` se crea sola la primera vez que se abre, **vacía** (sin tarifas cargadas, sin historial y sin clave). Ver la sección siguiente.
 
-## Entrega y actualización en el computador 
+## Entrega y actualización en el computador de la contadora
 
-Se entrega la carpeta `dist/HONORARIOS_APP_VISTO/` comprimida en `.zip` (completa: el `.exe` solo no funciona sin `_internal/`). se descomprime y abre `HONORARIOS_APP_VISTO.exe`; no necesita instalar Python ni tener internet.
+Se entrega la carpeta `dist/HONORARIOS_APP_VISTO/` comprimida en `.zip` (completa: el `.exe` solo no funciona sin `_internal/`). La contadora la descomprime y abre `HONORARIOS_APP_VISTO.exe`; no necesita instalar Python ni tener internet.
 
 **Primera entrega**
 

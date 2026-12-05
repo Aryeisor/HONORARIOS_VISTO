@@ -7,7 +7,7 @@ from openpyxl import load_workbook
 from honorarios_app.core.importar_tarifas import importar_tarifario_excel
 from honorarios_app.core.processor import Processor
 from honorarios_app.core.tarifas import AlmacenTarifas
-from tests.ayuda_liquidacion import buscar_unico, liquidar
+from tests.ayuda_liquidacion import buscar_unico, fuente_tarifario_pediatria, liquidar
 from tests.comparar_excel import comparar_libros
 
 HOJA_TARIFARIO = "CIRUGIA PEDIATRICA"
@@ -17,7 +17,8 @@ HOJA_TARIFARIO = "CIRUGIA PEDIATRICA"
 def entrada_sin_tarifario(tmp_path):
     origen = buscar_unico("Pediatria", "*_entrada.xlsx")
     libro = load_workbook(origen, data_only=True)
-    del libro[HOJA_TARIFARIO]
+    if HOJA_TARIFARIO in libro.sheetnames:
+        del libro[HOJA_TARIFARIO]
     destino = tmp_path / "entrada_sin_tarifario.xlsx"
     libro.save(destino)
     return destino
@@ -82,11 +83,11 @@ def test_un_cambio_en_la_base_cambia_el_pago(tmp_path):
 
 
 def test_importar_tarifario_desde_excel(tmp_path):
-    entrada = buscar_unico("Pediatria", "*_entrada.xlsx")
+    fuente, _ = fuente_tarifario_pediatria()
     almacen = AlmacenTarifas(tmp_path / "t.db")
-    primero = importar_tarifario_excel("Pediatría", str(entrada), "2026-08-01", almacen)
+    primero = importar_tarifario_excel("Pediatría", str(fuente), "2026-08-01", almacen)
     assert primero["leidas"] > 0 and primero["guardadas"] == primero["leidas"]
-    segundo = importar_tarifario_excel("pediatria", str(entrada), "2026-09-01", almacen)
+    segundo = importar_tarifario_excel("pediatria", str(fuente), "2026-09-01", almacen)
     assert segundo["guardadas"] == 0  # mismos valores: no se crean vigencias nuevas
     assert almacen.mapa("Pediatría", "2026-10-01")
 

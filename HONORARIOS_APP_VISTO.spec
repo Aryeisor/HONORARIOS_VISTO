@@ -6,7 +6,15 @@ a = Analysis(
     pathex=[],
     binaries=[],
     datas=[('honorarios_app/resources', 'honorarios_app/resources'), ('honorarios_app/config/settings.json', 'honorarios_app/config')],
-    hiddenimports=[],
+    # Las especialidades se cargan por nombre (importlib) desde specialties/registro.py; PyInstaller no las ve solo.
+    # Si se agrega una especialidad nueva hay que agregarla aquí (una prueba lo avisa).
+    hiddenimports=[
+        'honorarios_app.specialties.nefrologia',
+        'honorarios_app.specialties.neumologia',
+        'honorarios_app.specialties.neurocirugia',
+        'honorarios_app.specialties.pediatria',
+        'honorarios_app.specialties.urology',
+    ],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

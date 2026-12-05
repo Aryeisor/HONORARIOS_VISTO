@@ -12,7 +12,7 @@ from tkinter import filedialog
 
 import pandas as pd
 
-from honorarios_app.config.constants import APP_TITLE
+from honorarios_app.config.constants import APP_TITLE, APP_VERSION
 from honorarios_app.core.liquidaciones import AlmacenLiquidaciones
 from honorarios_app.core.panel_resultado import construir_panel
 from honorarios_app.core.processor import Processor
@@ -434,14 +434,19 @@ class AppController:
             )
 
     def mostrar_acerca_de(self) -> None:
+        try:
+            from honorarios_app.core.tarifas import carpeta_datos
+
+            ruta_datos = carpeta_datos()
+        except Exception:
+            ruta_datos = "no disponible"
         mensaje = (
             f"{APP_TITLE}\n\n"
             "Aplicación para la liquidación de honorarios médicos por lo visto.\n"
             "Clínica San José de Cúcuta S.A.\n\n"
-            "Estado actual:\n"
-            "• Backend integrado por especialidad\n"
-            "• Interfaz gráfica operativa\n"
-            "• Lista para fase de documentación, manual e iconografía"
+            f"Versión {APP_VERSION}\n"
+            "Especialidades: Nefrología, Neumología, Neurocirugía, Pediatría y Urology.\n"
+            f"Datos del programa (tarifas, historial): {ruta_datos}"
         )
         self.view.mostrar_info("Acerca del sistema", mensaje)
 
