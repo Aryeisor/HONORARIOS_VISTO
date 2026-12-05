@@ -89,6 +89,21 @@ def _codigo(valor: object) -> str:
     return texto
 
 
+def repetidos_con_valores_distintos(ocurrencias: dict) -> list[dict]:
+    """Códigos que aparecen más de una vez en un Excel con valores distintos.
+
+    ocurrencias: {(tarifario, código): [{"nombre", "valor"}, ...]} en el orden de las filas.
+    Devuelve [{"tarifario", "codigo", "opciones": [...]}]; un código repetido con el
+    mismo valor en todas sus filas no es un problema y no se incluye.
+    """
+    resultado = []
+    for (tarifario, codigo), opciones in ocurrencias.items():
+        valores = {round(float(o["valor"]), 6) for o in opciones}
+        if len(opciones) > 1 and len(valores) > 1:
+            resultado.append({"tarifario": tarifario, "codigo": codigo, "opciones": list(opciones)})
+    return resultado
+
+
 def _clave(texto: str, campo: str) -> str:
     limpio = str(texto).strip().upper()
     if not limpio:
@@ -213,6 +228,11 @@ class AlmacenTarifas:
             if ultima["vigente_hasta"] is None:
                 con.execute(
                     "UPDATE tarifas SET vigente_hasta=? WHERE id=?", (f["desde"], ultima["id"])
+                )
+            elif f["desde"] < ultima["vigente_hasta"]:
+                raise ErrorTarifas(
+                    f"El código {f['codigo']} dejó de tener tarifa el {ultima['vigente_hasta']}; "
+                    f"la nueva vigencia debe empezar ese día o después."
                 )
         con.execute(
             "INSERT INTO tarifas (especialidad, tarifario, codigo, nombre, valor, "

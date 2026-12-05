@@ -237,13 +237,15 @@ class UrologyVistos(BaseVistos):
                     return original
         return None
 
-    def _leer_tarifario_hoja(self, incluir_sin_valor: bool = False):
+    def _leer_tarifario_hoja(self, incluir_sin_valor: bool = False, ocurrencias: Optional[dict] = None):
         """Lee las dos tablas del tarifario del Excel (ya no es obligatoria: sirve de respaldo).
 
         Devuelve (normal, coosalud), cada una como {código: {"descripcion", "valor"}}.
         Con incluir_sin_valor=True, los códigos del tarifario normal que el Excel trae sin valor
         ("NO OFERTADO" o $ 0) también se devuelven, con valor 0, para guardarlos en la base.
         La liquidación no los usa: sin valor se comportan como código sin tarifa.
+        Si se pasa "ocurrencias", se anota en ella cada fila con valor ({(tarifario, código): [filas]})
+        para avisar de los códigos repetidos; no cambia lo que devuelve (gana la última fila).
         """
         normal: Dict[str, Dict[str, object]] = {}
         coosalud: Dict[str, Dict[str, object]] = {}
@@ -255,6 +257,8 @@ class UrologyVistos(BaseVistos):
             if code and valor > 0:
                 nombre = self._normalize_name(row.iloc[6] if len(row) > 6 else None)
                 normal[code] = {"descripcion": nombre, "valor": valor}
+                if ocurrencias is not None:
+                    ocurrencias.setdefault(("NORMAL", code), []).append({"nombre": nombre, "valor": valor})
             elif incluir_sin_valor and self._es_codigo_puro(row.iloc[4] if len(row) > 4 else None):
                 nombre = self._normalize_name(row.iloc[6] if len(row) > 6 else None)
                 if nombre:
@@ -267,6 +271,8 @@ class UrologyVistos(BaseVistos):
             if code_c and valor_c > 0:
                 nombre_c = self._normalize_name(row.iloc[10] if len(row) > 10 else None)
                 coosalud[code_c] = {"descripcion": nombre_c, "valor": valor_c}
+                if ocurrencias is not None:
+                    ocurrencias.setdefault(("COOSALUD", code_c), []).append({"nombre": nombre_c, "valor": valor_c})
 
         return normal, coosalud
 
@@ -284,12 +290,22 @@ class UrologyVistos(BaseVistos):
         self.tarifario_proc_map = {c: float(d["valor"]) for c, d in normal.items() if float(d["valor"]) > 0}
         self.tarifario_coosalud_map = {c: float(d["valor"]) for c, d in coosalud.items() if float(d["valor"]) > 0}
 
-    def leer_tarifario_excel(self):
-        """Filas de tarifa del Excel de entrada (normal y Coosalud), listas para importar."""
-        from honorarios_app.core.tarifas import TARIFARIO_COOSALUD, TARIFARIO_NORMAL
+    def leer_tarifario_excel(self, repetidos: Optional[list] = None):
+        """Filas de tarifa del Excel de entrada (normal y Coosalud), listas para importar.
+
+        Si se pasa una lista en "repetidos", se le agregan los códigos repetidos con valores distintos.
+        """
+        from honorarios_app.core.tarifas import (
+            TARIFARIO_COOSALUD,
+            TARIFARIO_NORMAL,
+            repetidos_con_valores_distintos,
+        )
 
         self.df_tarifario = pd.read_excel(self.input_path, sheet_name=self.SHEET_TARIFARIO, header=None)
-        normal, coosalud = self._leer_tarifario_hoja(incluir_sin_valor=True)
+        ocurrencias: Optional[dict] = {} if repetidos is not None else None
+        normal, coosalud = self._leer_tarifario_hoja(incluir_sin_valor=True, ocurrencias=ocurrencias)
+        if repetidos is not None:
+            repetidos.extend(repetidos_con_valores_distintos(ocurrencias))
         filas = []
         for tarifario, tabla in ((TARIFARIO_NORMAL, normal), (TARIFARIO_COOSALUD, coosalud)):
             for codigo, d in tabla.items():
