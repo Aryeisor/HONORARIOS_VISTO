@@ -23,7 +23,8 @@ dice en qué paso ocurrió y dónde está el registro técnico.
 
 OTRAS SECCIONES
 
-• Tarifas: consulta y cambio de valores (llega en los siguientes pasos).
+• Tarifas: consulta de los valores vigentes por especialidad, tarifario y mes, con el historial de cada código
+  (cambiar valores llega en el siguiente paso).
 • Historial: liquidaciones hechas.
 • Modo claro / oscuro: botón al final del menú de la izquierda.
 """

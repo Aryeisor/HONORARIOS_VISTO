@@ -237,10 +237,13 @@ class UrologyVistos(BaseVistos):
                     return original
         return None
 
-    def _leer_tarifario_hoja(self):
+    def _leer_tarifario_hoja(self, incluir_sin_valor: bool = False):
         """Lee las dos tablas del tarifario del Excel (ya no es obligatoria: sirve de respaldo).
 
         Devuelve (normal, coosalud), cada una como {código: {"descripcion", "valor"}}.
+        Con incluir_sin_valor=True, los códigos del tarifario normal que el Excel trae sin valor
+        ("NO OFERTADO" o $ 0) también se devuelven, con valor 0, para guardarlos en la base.
+        La liquidación no los usa: sin valor se comportan como código sin tarifa.
         """
         normal: Dict[str, Dict[str, object]] = {}
         coosalud: Dict[str, Dict[str, object]] = {}
@@ -252,6 +255,11 @@ class UrologyVistos(BaseVistos):
             if code and valor > 0:
                 nombre = self._normalize_name(row.iloc[6] if len(row) > 6 else None)
                 normal[code] = {"descripcion": nombre, "valor": valor}
+            elif incluir_sin_valor and self._es_codigo_puro(row.iloc[4] if len(row) > 4 else None):
+                nombre = self._normalize_name(row.iloc[6] if len(row) > 6 else None)
+                if nombre:
+                    # Un código repetido con valor no se pisa con su fila sin valor.
+                    normal.setdefault(code, {"descripcion": nombre, "valor": 0.0})
 
             # NUEVA REGLA COOSALUD: tabla derecha "NUEVA CONTRAOFERTA PARA UROLOGY CENTER"
             code_c = self._normalize_code(row.iloc[9] if len(row) > 9 else None)
@@ -272,15 +280,16 @@ class UrologyVistos(BaseVistos):
         coosalud = self._tarifario_desde_base(
             self.tarifario_hoja_coosalud, TARIFARIO_COOSALUD, self.SHEET_TARIFARIO, obligatorio=False
         )
-        self.tarifario_proc_map = {c: float(d["valor"]) for c, d in normal.items()}
-        self.tarifario_coosalud_map = {c: float(d["valor"]) for c, d in coosalud.items()}
+        # Los códigos guardados sin valor (NO OFERTADO o $ 0) no se pagan: se tratan como sin tarifa.
+        self.tarifario_proc_map = {c: float(d["valor"]) for c, d in normal.items() if float(d["valor"]) > 0}
+        self.tarifario_coosalud_map = {c: float(d["valor"]) for c, d in coosalud.items() if float(d["valor"]) > 0}
 
     def leer_tarifario_excel(self):
         """Filas de tarifa del Excel de entrada (normal y Coosalud), listas para importar."""
         from honorarios_app.core.tarifas import TARIFARIO_COOSALUD, TARIFARIO_NORMAL
 
         self.df_tarifario = pd.read_excel(self.input_path, sheet_name=self.SHEET_TARIFARIO, header=None)
-        normal, coosalud = self._leer_tarifario_hoja()
+        normal, coosalud = self._leer_tarifario_hoja(incluir_sin_valor=True)
         filas = []
         for tarifario, tabla in ((TARIFARIO_NORMAL, normal), (TARIFARIO_COOSALUD, coosalud)):
             for codigo, d in tabla.items():
@@ -2262,6 +2271,13 @@ class UrologyVistos(BaseVistos):
         if txt.endswith(".0"):
             txt = txt[:-2]
         return re.sub(r"\D", "", txt)
+
+    def _es_codigo_puro(self, value) -> bool:
+        """True si la celda es solo un código numérico (descarta encabezados como 'RESOLUCION 2336/2023')."""
+        txt = self._safe_str(value).strip()
+        if txt.endswith(".0"):
+            txt = txt[:-2]
+        return txt.isdigit() and len(txt) >= 4
 
     def _normalize_code(self, value) -> str:
         txt = self._safe_str(value)
