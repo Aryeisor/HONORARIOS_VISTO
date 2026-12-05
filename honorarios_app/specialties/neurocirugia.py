@@ -2175,6 +2175,7 @@ class NeurocirugiaVistos(BaseVistos):
         return {
             "registros": registros,
             "no_facturables": no_fact,
+            "pendientes_total": no_fact,  # lo que el Historial llama "Pendientes x fact"
             "hojas_generadas": hojas_generadas,
             "output_file_name": Path(output_file).name,
         }

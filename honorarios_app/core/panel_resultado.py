@@ -43,11 +43,10 @@ def construir_panel(resultado) -> PanelResultado:
     codigos = sorted(str(c) for c in (getattr(resultado, "codigos_sin_tarifa", None) or []))
     otros_avisos = [a for a in (resultado.avisos or []) if _MARCA_SIN_TARIFA not in a]
 
-    lineas = [f"Registros procesados: {resultado.registros}"]
-    lineas.append(f"No facturables: {resultado.no_facturables}")
     pendientes = getattr(resultado, "pendientes", None)
-    if pendientes is not None:
-        lineas.append(f"Pendientes por facturar: {pendientes}")
+    if pendientes is None:
+        pendientes = resultado.no_facturables
+    lineas = [f"Registros procesados: {resultado.registros}", f"Pendientes x fact: {pendientes}"]
     if codigos:
         lineas.append(
             f"Códigos sin tarifa ({len(codigos)}): {_lista_codigos(codigos)}. "

@@ -111,12 +111,13 @@ class Propuesta:
     lineas: list[str]
     avisos: list[str] = field(default_factory=list)
     _guardar: Callable[[], str] | None = None
+    pie: str = "Antes de guardar se hace una copia de respaldo de las tarifas."
 
     def texto_confirmacion(self) -> str:
         partes = list(self.lineas)
         if self.avisos:
             partes += [""] + [f"Ojo: {a}" for a in self.avisos]
-        partes += ["", "Antes de guardar se hace una copia de respaldo de las tarifas.", "¿Guardar el cambio?"]
+        partes += [""] + ([self.pie] if self.pie else []) + ["¿Guardar el cambio?"]
         return "\n".join(partes)
 
     def aplicar(self) -> str:

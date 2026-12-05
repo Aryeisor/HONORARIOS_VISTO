@@ -1118,4 +1118,6 @@ class NeumologiaVistos(BaseRelacionDiaria):
             "pre_count": pre_count,
             "pendientes_count": pendientes_count,
             "observacion_count": observacion_count,
+            # Lo que el Historial llama "Pendientes x fact": la hoja PENDIENTES X FACT más la hoja OBSERVACION
+            "pendientes_total": pendientes_count + observacion_count,
         }

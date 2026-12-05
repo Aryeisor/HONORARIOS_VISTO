@@ -26,6 +26,8 @@ OTRAS SECCIONES
 • Tarifas: valores vigentes por especialidad, tarifario y mes, con el historial de cada código. Se puede cambiar un
   valor desde una fecha, agregar o desactivar un código e importar el tarifario desde un Excel (avisa de los códigos
   repetidos). Cada cambio pide confirmación y guarda una copia de respaldo; los valores anteriores no se borran.
-• Historial: liquidaciones hechas.
+• Historial: todas las liquidaciones guardadas, con filtros por especialidad, mes y estado. «Editar total» guarda el
+  Total pagado; «Terminado» lo deja quieto y solo se reabre con la clave (se crea con «Clave…»). «Pendientes por
+  facturar» muestra esa hoja del Excel y «Registro de cambios» lista quién cambió qué y cuándo.
 • Modo claro / oscuro: botón al final del menú de la izquierda.
 """

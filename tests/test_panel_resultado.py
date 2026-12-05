@@ -14,7 +14,7 @@ def _resultado(**kw):
 def test_sin_avisos_el_panel_es_verde_y_sin_enlace():
     panel = construir_panel(_resultado())
     assert panel.tipo == "ok" and "sin avisos" in panel.titulo
-    assert panel.lineas == ("Registros procesados: 120", "No facturables: 3")
+    assert panel.lineas == ("Registros procesados: 120", "Pendientes x fact: 3")  # sin pendientes, usa lo que había
     assert not panel.tiene_enlace_tarifas
 
 
@@ -27,7 +27,7 @@ def test_codigos_sin_tarifa_dan_aviso_y_enlace_a_tarifas():
     assert panel.codigos_sin_tarifa == ("111", "999") and panel.mes == "08/2026"
     assert panel.texto_enlace == "Ver tarifas de Urology"
     texto = "\n".join(panel.lineas)
-    assert "Pendientes por facturar: 4" in texto and "Códigos sin tarifa (2): 111, 999" in texto
+    assert "Pendientes x fact: 4" in texto and "No facturables" not in texto and "Códigos sin tarifa (2): 111, 999" in texto
     assert "Quedaron sin valor" in texto and texto.count("sin tarifa en la base") == 0  # no se repite el aviso largo
 
 
