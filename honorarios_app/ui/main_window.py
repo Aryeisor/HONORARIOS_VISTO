@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
-from tkinter import Canvas, Label as TkLabel, Text, Toplevel, messagebox, ttk
+from tkinter import Canvas, Label as TkLabel, Listbox, Text, Toplevel, messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
 
 import ttkbootstrap as tb
@@ -22,7 +22,7 @@ from honorarios_app.core.tarifas import TARIFARIO_FIJO, ErrorTarifas
 from honorarios_app.config.preferencias import guardar_preferencias, cargar_preferencias
 from honorarios_app.services.specialty_factory import get_all_specialties
 from honorarios_app.specialties.registro import requiere_prevalidacion_formulario
-from honorarios_app.ui.ayuda_texto import GUIA_RAPIDA
+from honorarios_app.ui.ayuda_texto import buscar as ayuda_buscar, temas as ayuda_temas
 from honorarios_app.ui.controller import AppController
 from honorarios_app.ui.dialogos_historial import DialogoAuditoria, DialogoPendientes
 from honorarios_app.ui.dialogos_tarifas import DialogoFormulario, DialogoImportar
@@ -233,6 +233,13 @@ class MainWindow:
                 background=c["ayuda_fondo"],
                 foreground=c["ayuda_texto"],
                 insertbackground=c["ayuda_texto"],
+            )
+        if hasattr(self, "lst_ayuda"):
+            self.lst_ayuda.config(
+                background=c["ayuda_fondo"],
+                foreground=c["ayuda_texto"],
+                selectbackground=c["ayuda_texto"],
+                selectforeground=c["ayuda_fondo"],
             )
 
     # =============================
@@ -1193,23 +1200,82 @@ class MainWindow:
     # =============================
     def _crear_pagina_ayuda(self) -> tb.Frame:
         pagina = tb.Frame(self.zona, padding=(18, 14))
-        pagina.columnconfigure(0, weight=1)
+        pagina.columnconfigure(1, weight=1)
         pagina.rowconfigure(1, weight=1)
-        tb.Label(pagina, text="Ayuda", style="Titulo.TLabel").grid(row=0, column=0, sticky="w", pady=(0, 10))
+        tb.Label(pagina, text="Ayuda", style="Titulo.TLabel").grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 10))
+
+        # Índice de temas (izquierda) con cuadro de búsqueda.
+        self._temas_ayuda = ayuda_temas()
+        self._temas_visibles = list(self._temas_ayuda)
+        indice = tb.Frame(pagina)
+        indice.grid(row=1, column=0, sticky="ns", padx=(0, 12))
+        indice.rowconfigure(2, weight=1)
+        tb.Label(indice, text="Buscar", style="Suave.TLabel").grid(row=0, column=0, sticky="w")
+        self.var_ayuda_buscar = tb.StringVar()
+        entrada = tb.Entry(indice, textvariable=self.var_ayuda_buscar, width=28)
+        entrada.grid(row=1, column=0, sticky="ew", pady=(2, 8))
+        self.var_ayuda_buscar.trace_add("write", lambda *_: self._ayuda_filtrar())
+        self.lst_ayuda = Listbox(
+            indice, width=30, activestyle="none", exportselection=False,
+            font=("Segoe UI", 10), relief="solid", borderwidth=1, highlightthickness=0,
+        )
+        self.lst_ayuda.grid(row=2, column=0, sticky="ns")
+        self.lst_ayuda.bind("<<ListboxSelect>>", lambda e: self._ayuda_mostrar_elegido())
+        self.lbl_ayuda_vacio = tb.Label(indice, text="", style="Suave.TLabel", wraplength=220, justify="left")
+        self.lbl_ayuda_vacio.grid(row=3, column=0, sticky="w", pady=(6, 0))
 
         self.txt_ayuda = Text(pagina, wrap="word", font=("Segoe UI", 10), relief="solid", borderwidth=1, padx=12, pady=10)
-        self.txt_ayuda.grid(row=1, column=0, sticky="nsew")
+        self.txt_ayuda.grid(row=1, column=1, sticky="nsew")
+        self.txt_ayuda.tag_configure("titulo", font=("Segoe UI", 13, "bold"), spacing3=8)
         barra = tb.Scrollbar(pagina, orient=VERTICAL, command=self.txt_ayuda.yview)
-        barra.grid(row=1, column=1, sticky="ns")
+        barra.grid(row=1, column=2, sticky="ns")
         self.txt_ayuda.configure(yscrollcommand=barra.set)
-        self.txt_ayuda.insert("1.0", GUIA_RAPIDA)
-        self.txt_ayuda.config(state="disabled")
+        self._ayuda_llenar_lista(elegir="inicio")
 
         pie = tb.Frame(pagina)
-        pie.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+        pie.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(10, 0))
         tb.Button(pie, text="Manual de usuario (PDF)", style="Suave.TButton", command=self.controller.mostrar_manual).pack(side=LEFT)
         tb.Button(pie, text="Acerca del sistema", style="Suave.TButton", command=self.controller.mostrar_acerca_de).pack(side=LEFT, padx=8)
         return pagina
+
+    def _ayuda_llenar_lista(self, elegir: str | None = None) -> None:
+        self.lst_ayuda.delete(0, "end")
+        for tema in self._temas_visibles:
+            self.lst_ayuda.insert("end", "  " + tema.titulo)
+        self.lbl_ayuda_vacio.config(text="" if self._temas_visibles else "Ningún tema contiene esas palabras.")
+        if not self._temas_visibles:
+            self._ayuda_escribir("", "")
+            return
+        pos = 0
+        if elegir is not None:
+            for k, tema in enumerate(self._temas_visibles):
+                if tema.id == elegir:
+                    pos = k
+                    break
+        self.lst_ayuda.selection_clear(0, "end")
+        self.lst_ayuda.selection_set(pos)
+        self.lst_ayuda.see(pos)
+        self._ayuda_mostrar_elegido()
+
+    def _ayuda_filtrar(self) -> None:
+        self._temas_visibles = ayuda_buscar(self._temas_ayuda, self.var_ayuda_buscar.get())
+        self._ayuda_llenar_lista()
+
+    def _ayuda_mostrar_elegido(self) -> None:
+        seleccion = self.lst_ayuda.curselection()
+        if not seleccion or seleccion[0] >= len(self._temas_visibles):
+            return
+        tema = self._temas_visibles[seleccion[0]]
+        self._ayuda_escribir(tema.titulo, tema.texto)
+
+    def _ayuda_escribir(self, titulo: str, texto: str) -> None:
+        self.txt_ayuda.config(state="normal")
+        self.txt_ayuda.delete("1.0", "end")
+        if texto:
+            self.txt_ayuda.insert("1.0", texto)
+            self.txt_ayuda.tag_add("titulo", "1.0", "1.end")
+        self.txt_ayuda.config(state="disabled")
+        self.txt_ayuda.yview_moveto(0)
 
     # =============================
     # FOOTER Y BARRA DE ESTADO
