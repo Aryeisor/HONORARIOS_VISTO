@@ -45,9 +45,10 @@ def test_otros_avisos_tambien_se_muestran_pero_sin_enlace():
 
 def test_el_resultado_del_proceso_trae_los_codigos_y_el_mes(tmp_path):
     from honorarios_app.core.processor import Processor
-    from tests.ayuda_liquidacion import buscar_unico
+    from tests.ayuda_liquidacion import buscar_unico, preparar_tarifario_pediatria
 
     entrada = buscar_unico("Pediatria", "*_entrada.xlsx")
+    preparar_tarifario_pediatria()
     resultado = Processor().run(
         specialty_name="Pediatría", input_file=str(entrada), output_dir=str(tmp_path), output_filename="s.xlsx"
     )

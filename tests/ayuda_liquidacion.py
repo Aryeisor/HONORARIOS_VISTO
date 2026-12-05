@@ -25,9 +25,46 @@ def buscar_unico(carpeta: str, patron: str) -> Path:
     return encontrados[0]
 
 
+HOJA_TARIFARIO_PEDIATRIA = "CIRUGIA PEDIATRICA"
+
+
+def fuente_tarifario_pediatria() -> tuple[Path, bool]:
+    """Archivo del que salen las tarifas de Pediatría en las pruebas y si es la propia entrada.
+
+    La entrada puede traer la hoja «CIRUGIA PEDIATRICA» (como antes) o no traerla, porque el
+    tarifario ya vive en la base. En ese caso se usa tests/datos/Pediatria/CIRUGIA PEDIATRICA.xlsx.
+    """
+    from openpyxl import load_workbook
+
+    entrada = buscar_unico("Pediatria", "*_entrada.xlsx")
+    libro = load_workbook(entrada, read_only=True)
+    try:
+        if HOJA_TARIFARIO_PEDIATRIA in libro.sheetnames:
+            return entrada, True
+    finally:
+        libro.close()
+    aparte = DATOS / "Pediatria" / "CIRUGIA PEDIATRICA.xlsx"
+    if not aparte.is_file():
+        pytest.skip(f"Faltan datos de prueba: la entrada no trae la hoja del tarifario y no existe {aparte}")
+    return aparte, False
+
+
+def preparar_tarifario_pediatria() -> None:
+    """Si la entrada no trae el tarifario, lo carga en la base de pruebas desde su archivo aparte."""
+    from honorarios_app.core.importar_tarifas import importar_tarifario_excel
+    from honorarios_app.core.tarifas import AlmacenTarifas
+
+    fuente, es_la_entrada = fuente_tarifario_pediatria()
+    almacen = AlmacenTarifas()
+    if not es_la_entrada and len(almacen.mapa("Pediatría", "2026-08-01")) < 10:  # < 10: la base solo tiene valores sueltos
+        importar_tarifario_excel("Pediatría", str(fuente), "2000-01-01", almacen)
+
+
 def liquidar(especialidad: str, carpeta: str, tmp_path: Path, medico: str = "") -> tuple[ProcessResult, Path]:
     """Corre la liquidación completa (igual que la interfaz) con la entrada de tests/datos/<carpeta>."""
     entrada = buscar_unico(carpeta, "*_entrada.xlsx")
+    if carpeta == "Pediatria":
+        preparar_tarifario_pediatria()
     resultado = Processor().run(
         specialty_name=especialidad,
         input_file=str(entrada),
